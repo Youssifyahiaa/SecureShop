@@ -1,10 +1,10 @@
-
-"""Register all SecureShop database models."""
+﻿"""Register all SecureShop database models."""
 
 from .user import User
 from .order import CreditLedger, Order, OrderItem
 from .product import Product
 from .promotion import Coupon, NewsletterSubscriber, CouponRedemption
+from .audit_log import AuditLog
 
 __all__ = [
     "User",
@@ -15,4 +15,5 @@ __all__ = [
     "Coupon",
     "NewsletterSubscriber",
     "CouponRedemption",
+    "AuditLog",
 ]
