@@ -1,6 +1,6 @@
+﻿import hashlib
 import hmac
 import secrets
-import hashlib
 from datetime import datetime, timezone
 from urllib.parse import urlsplit
 
@@ -52,7 +52,6 @@ def register():
     if form.validate_on_submit():
         email = form.email.data
         if not db.session.execute(db.select(User.id).filter_by(email=email)).first():
-            # Only name, email and password come from the request; everything else is server-set.
             user = User(name=form.name.data, email=email, role="customer")
             user.set_password(form.password.data)
             db.session.add(user)
@@ -63,7 +62,6 @@ def register():
             else:
                 token = make_confirm_token(user.id)
                 send_confirmation_email(user, url_for("auth.confirm_email", token=token, _external=True))
-        # Identical response whether or not the email already existed.
         flash(_GENERIC)
         return redirect(url_for("main.home"))
     return render_template("auth/register.html", form=form)
@@ -96,14 +94,17 @@ def login():
         if user is None or not user.check_password(form.password.data):
             flash(_BAD_LOGIN)
             return render_template("auth/login.html", form=form)
-        if not user.is_confirmed:  # only reached after the password was correct
+        if not user.is_confirmed:
             flash(_UNCONFIRMED)
             return render_template("auth/login.html", form=form)
-        db.session.commit()  # persists a possible password rehash
-        guest_cart = _sanitize_cart(session.get("cart"))  # the only key carried over
-        session.clear()  # prevent session fixation
+
+        db.session.commit()
+        guest_cart = _sanitize_cart(session.get("cart"))
+        session.clear()
+
         if guest_cart:
             session["cart"] = guest_cart
+
         login_user(user)
         session.permanent = True
 
@@ -116,10 +117,61 @@ def login():
         session["login_role"] = user.role
         session["login_at"] = datetime.now(timezone.utc).isoformat()
 
+        # Initialize administrator request tracking.
+        session["admin_request_timestamps"] = []
+
         return redirect_to_next()
+
     if request.method == "POST" and "csrf_token" not in form.errors:
-        flash(_BAD_LOGIN)  # e.g. empty fields: same generic message
+        flash(_BAD_LOGIN)
     return render_template("auth/login.html", form=form)
+
+
+@bp.post("/logout")
+@login_required
+def logout():
+    logout_user()
+    session.clear()
+    return redirect(url_for("main.home"))
+
+
+@bp.route("/reset-password", methods=["GET", "POST"])
+@limiter.limit("5 per hour", methods=["POST"])
+def reset_request():
+    form = ResetRequestForm()
+    if form.validate_on_submit():
+        user = db.session.execute(db.select(User).filter_by(email=form.email.data)).scalar_one_or_none()
+        if user is not None:
+            user.reset_nonce = secrets.token_urlsafe(32)
+            db.session.commit()
+            token = make_reset_token(user.id, user.reset_nonce)
+            send_password_reset_email(user, url_for("auth.reset_password", token=token, _external=True))
+        flash(_RESET_SENT)
+        return redirect(url_for("auth.reset_request"))
+    return render_template("auth/reset_request.html", form=form)
+
+
+def _user_for_reset_token(token):
+    """Return the user a reset token is valid for, or None (all failures look the same)."""
+    data = read_reset_token(token)
+    if data is None:
+        return None
+    uid, nonce = data
+    user = db.session.get(User, uid)
+    if user is None or not user.reset_nonce:
+        return None
+    if not hmac.compare_digest(user.reset_nonce.encode(), nonce.encode()):
+        return None
+    return user
+
+
+@bp.route("/reset-password/<token>", methods=["GET", "POST"])
+def reset_password(token):
+    user = _user_for_reset_token(token)
+    if user is None:
+        html, status = render_template("auth/reset_password.html", form=None, invalid_message=_RESET_INVALID), 400
+    else:
+        form = ResetPasswordForm()
 
 
 @bp.post("/logout")
@@ -173,7 +225,6 @@ def reset_password(token):
             user.reset_nonce = None  # single use
             user.session_version += 1  # logs out every existing session for this user
             db.session.commit()
-            clear_request_counter()
             flash(_RESET_DONE)
             return redirect(url_for("auth.login"))  # never logged in automatically
         html, status = render_template("auth/reset_password.html", form=form, token=token), 200
