@@ -236,3 +236,21 @@ again. Never edit a migration that is already on `main` or belongs to someone el
 **`flask` is not recognized.** The venv is not active. Activate it (step 3).
 
 **"Too many requests" on login.** Login allows 5 attempts per minute. Wait one minute.
+
+## Security and Database Documentation
+
+### Phase 1 Security Documentation
+- [Security Design Summary](docs/phase1_security_design_summary.md)
+- [Security Requirements](docs/security_requirements.md)
+- [Security Coverage Matrix](docs/security_coverage_matrix.md)
+- [Threat Model](docs/threat_model.md)
+- [Asset Inventory](docs/asset_inventory.md)
+- [Attack Surface Inventory](docs/attack_surface_inventory.md)
+- [Data Flow Diagram](docs/data_flow_diagram.md)
+
+### Database Documentation
+- [Database Entity Relationship Diagram](docs/database_erd.md)
+- [Database Schema](docs/database_schema.md)
+
+### Security Evidence
+- [Security Evidence Directory](docs/evidence/)
