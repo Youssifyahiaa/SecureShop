@@ -11,6 +11,10 @@ from dotenv import load_dotenv
 load_dotenv()
 
 
+# The value shipped in .env.example. create_app() refuses to start with it.
+PLACEHOLDER_SECRET_KEY = "replace-with-a-long-random-value"
+
+
 def _bool(name, default=False):
     return os.environ.get(name, str(default)).strip().lower() in {"1", "true", "yes", "on"}
 
@@ -18,6 +22,11 @@ def _bool(name, default=False):
 class Config:
     # --- Core secrets ------------------------------------------------------
     SECRET_KEY = os.environ.get("SECRET_KEY")  # required; create_app refuses to start without it
+
+    # --- Environment name ----------------------------------------------------
+    # "development" unlocks developer-only commands such as `flask --app app seed-dev`.
+    # Anything else (or unset) is treated as a non-development deployment.
+    SECURESHOP_ENV = os.environ.get("SECURESHOP_ENV", "").strip().lower()
 
     # --- Database ----------------------------------------------------------
     # Relative SQLite paths are created inside the instance/ folder (ignored by Git).
@@ -62,6 +71,7 @@ class Config:
 # Settings used by the automated tests (in-memory DB, no CSRF/rate limits).
 TEST_CONFIG = {
     "TESTING": True,
+    "SECURESHOP_ENV": "test",  # independent of the developer's own .env
     "SECRET_KEY": "test-only-key-not-for-real-use",
     "SQLALCHEMY_DATABASE_URI": "sqlite:///:memory:",
     "WTF_CSRF_ENABLED": False,

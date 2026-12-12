@@ -8,11 +8,11 @@ import os
 
 from flask import Flask
 
-from .config import Config
+from .config import PLACEHOLDER_SECRET_KEY, Config
 
 # The seven feature blueprints. Each package app/<name>/__init__.py exposes `bp`.
-# Owners: auth/checkout = Youssef, catalog/cart = Mark, promotions = Ali,
-#         account/admin = Sandy. Edit your own package only.
+# Owners: auth = Youssef, catalog/cart = Mark, promotions = Ali,
+#         account/admin = Sandy, checkout = Askar. Edit your own package only.
 FEATURE_BLUEPRINTS = ("auth", "catalog", "cart", "promotions", "checkout", "account", "admin")
 
 
@@ -25,6 +25,8 @@ def create_app(test_config=None):
         app.config.update(test_config)
     if not app.config.get("SECRET_KEY"):
         raise RuntimeError("SECRET_KEY is not set. Copy .env.example to .env and set a random value.")
+    if app.config["SECRET_KEY"] == PLACEHOLDER_SECRET_KEY:
+        raise RuntimeError("SECRET_KEY is still the .env.example placeholder. Replace it with a random value.")
 
     app.logger.setLevel(logging.INFO)  # so the "[DEV MAIL] saved for ..." lines reach the server log
 
@@ -55,5 +57,10 @@ def create_app(test_config=None):
     from .errors import register_error_handlers
 
     register_error_handlers(app)
+
+    # 5) Developer CLI commands (flask --app app seed-dev).
+    from .cli import register_cli
+
+    register_cli(app)
 
     return app
