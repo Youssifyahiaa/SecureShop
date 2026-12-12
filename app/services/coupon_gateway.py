@@ -9,6 +9,7 @@ does not change.
 """
 from dataclasses import dataclass
 from decimal import Decimal
+from app.promotions.service import validate_coupon as promotions_validate_coupon
 
 
 @dataclass(frozen=True)
@@ -18,6 +19,8 @@ class CouponResult:
     reason: str = ""
 
 
+
 def validate_coupon(user_id, code, subtotal, now):
-    """Stub: coupons are not implemented yet, so every code is rejected."""
-    return CouponResult(valid=False, discount=Decimal("0.00"), reason="Coupons are not available yet.")
+    """Delegate checkout coupon validation to the Promotions service."""
+    return promotions_validate_coupon(user_id, code, subtotal, now)
+

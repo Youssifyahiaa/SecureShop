@@ -132,12 +132,20 @@ def test_coupon_validator_receives_server_values(app, monkeypatch):
     assert preview.total == Decimal("13.49")
 
 
-def test_stub_gateway_rejects_coupons(app):
+
+def test_unknown_coupon_is_rejected(app):
     user = make_user()
     product = make_product()
-    preview = build_checkout_preview(user, {str(product.id): 1}, coupon_code="ANY")
+
+    preview = build_checkout_preview(
+        user,
+        {str(product.id): 1},
+        coupon_code="ANY",
+    )
+
     assert preview.discount == Decimal("0.00")
-    assert preview.coupon_reason == "Coupons are not available yet."
+    assert preview.coupon_reason == "This coupon cannot be applied."
+
 
 
 @pytest.mark.parametrize(
