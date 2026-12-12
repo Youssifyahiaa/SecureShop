@@ -31,10 +31,13 @@ from dataclasses import dataclass, field
 from decimal import ROUND_HALF_UP, Decimal
 
 from sqlalchemy import select
+from sqlalchemy import update
 
 from app.extensions import db
 from app.models.product import Product
 from app.models.user import User
+from app.models.order import CreditLedger, Order, OrderItem
+from app.promotions.service import CouponUnavailable, redeem_coupon
 from app.services import coupon_gateway
 from app.services.cart_session import sanitize_cart
 
@@ -128,3 +131,58 @@ def _build_preview(user, session_cart, coupon_code, now):
 
     can_pay = (not cart.is_empty) and not cart.errors and total <= credit_balance
     return CheckoutPreview(cart, discount, total, credit_balance, coupon_reason, can_pay)
+
+
+def pay_for_cart(user, session_cart, coupon_code, idempotency_key, now=None):
+    """Revalidate and atomically charge store credit, stock and coupon use."""
+    from datetime import datetime, timezone
+
+    now = now or datetime.now(timezone.utc)
+    try:
+        preview = build_checkout_preview(user, session_cart, coupon_code, now)
+        if not preview.can_pay:
+            raise ValueError("Your cart or balance changed. Review checkout and try again.")
+
+        coupon = coupon_gateway.validate_coupon(user.id, coupon_code, preview.cart.subtotal, now) if coupon_code else None
+        discount = min(max(money(coupon.discount), ZERO), preview.cart.subtotal) if coupon and coupon.valid else ZERO
+        total = max(money(preview.cart.subtotal - discount), ZERO)
+        if coupon_code and (coupon is None or not coupon.valid):
+            raise ValueError(coupon.reason if coupon else "This coupon cannot be applied.")
+
+        # Debit conditionally so concurrent checkouts cannot overspend.
+        debit = db.session.execute(
+            update(User).where(User.id == user.id, User.credit_balance >= total)
+            .values(credit_balance=User.credit_balance - total)
+        )
+        if debit.rowcount != 1:
+            raise ValueError("Your credit balance is insufficient.")
+
+        order = Order(user_id=user.id, status="paid", subtotal=preview.cart.subtotal,
+                      discount=discount, total=total, idempotency_key=idempotency_key)
+        order.items.extend(OrderItem(product_id=line.product_id, quantity=line.quantity,
+                                     unit_price_snapshot=line.unit_price) for line in preview.cart.lines)
+        db.session.add(order)
+        db.session.flush()
+
+        if coupon and coupon.valid:
+            # The validator result's ID is the trusted redemption identifier.
+            redeem_coupon(coupon.coupon_id, user.id, order.id)
+
+        for line in preview.cart.lines:
+            changed = db.session.execute(
+                update(Product).where(Product.id == line.product_id, Product.active.is_(True),
+                                      Product.stock >= line.quantity)
+                .values(stock=Product.stock - line.quantity)
+            )
+            if changed.rowcount != 1:
+                raise ValueError("Stock changed while checking out. Review your cart and try again.")
+
+        db.session.expire(user, ["credit_balance"])
+        balance = db.session.scalar(select(User.credit_balance).where(User.id == user.id))
+        db.session.add(CreditLedger(user_id=user.id, order_id=order.id, change=-total,
+                                    balance_after=money(balance), reason="checkout"))
+        db.session.commit()
+        return order
+    except Exception:
+        db.session.rollback()
+        raise

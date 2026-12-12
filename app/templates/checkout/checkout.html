@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+{% block title %}Checkout | SecureShop{% endblock %}
+{% block content %}
+<section class="page-section">
+  <h1>Checkout</h1>
+  {% if preview.cart.is_empty %}<p>Your cart is empty.</p>{% else %}
+  {% for error in preview.cart.errors %}<p role="alert">{{ error }}</p>{% endfor %}
+  <ul>{% for line in preview.cart.lines %}
+    <li>{{ line.name }} × {{ line.quantity }} — {{ "%.2f"|format(line.line_total) }}</li>
+  {% endfor %}</ul>
+  <p>Subtotal: {{ "%.2f"|format(preview.cart.subtotal) }}</p>
+  <p>Discount: {{ "%.2f"|format(preview.discount) }}</p>
+  {% if preview.coupon_reason %}<p>{{ preview.coupon_reason }}</p>{% endif %}
+  <p>Total: {{ "%.2f"|format(preview.total) }}</p>
+  <p>Store credit: {{ "%.2f"|format(preview.credit_balance) }}</p>
+  <form method="post">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <input type="hidden" name="idempotency_key" value="{{ idempotency_key }}">
+    <label for="coupon_code">Coupon code</label>
+    <input id="coupon_code" name="coupon_code" maxlength="64" value="{{ coupon_code }}">
+    <button type="submit" {% if not preview.can_pay %}disabled{% endif %}>Pay with store credit</button>
+  </form>
+  {% endif %}
+</section>
+{% endblock %}

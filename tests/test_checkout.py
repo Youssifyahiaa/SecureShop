@@ -132,12 +132,31 @@ def test_coupon_validator_receives_server_values(app, monkeypatch):
     assert preview.total == Decimal("13.49")
 
 
-def test_stub_gateway_rejects_coupons(app):
-    user = make_user()
-    product = make_product()
-    preview = build_checkout_preview(user, {str(product.id): 1}, coupon_code="ANY")
-    assert preview.discount == Decimal("0.00")
-    assert preview.coupon_reason == "Coupons are not available yet."
+def test_coupon_gateway_delegates_to_promotions_service_and_preserves_coupon_id(app, monkeypatch):
+    from app.promotions import service as promotions_service
+
+    seen = {}
+    service_result = promotions_service.CouponResult(
+        valid=True,
+        discount=Decimal("2.50"),
+        reason="Coupon applied.",
+        coupon_id=42,
+    )
+
+    def fake_validate(user_id, code, subtotal, now):
+        seen.update(user_id=user_id, code=code, subtotal=subtotal, now=now)
+        return service_result
+
+    monkeypatch.setattr(promotions_service, "validate_coupon", fake_validate)
+    result = coupon_gateway.validate_coupon(7, " SAVE ", Decimal("10.00"), "NOW")
+
+    assert seen == {"user_id": 7, "code": " SAVE ", "subtotal": Decimal("10.00"), "now": "NOW"}
+    assert result == coupon_gateway.CouponResult(
+        valid=True,
+        discount=Decimal("2.50"),
+        reason="Coupon applied.",
+        coupon_id=42,
+    )
 
 
 @pytest.mark.parametrize(
