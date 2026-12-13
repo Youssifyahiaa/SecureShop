@@ -5,7 +5,7 @@ changes stock (only the checkout transaction does that).
 """
 import re
 
-from flask import abort, flash, redirect, render_template, request, session, url_for
+from flask import flash, redirect, render_template, request, session, url_for
 
 from app.extensions import db
 from app.models.product import Product
