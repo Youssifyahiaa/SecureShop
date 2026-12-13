@@ -1,7 +1,11 @@
-"""Idempotent demo data for the catalog.
+"""Idempotent demo data for the catalog (development databases only).
 
-Run from the project root (venv active):   python -m app.catalog.seed
+Run from the project root (venv active), in PowerShell:
+    $env:SECURESHOP_ENV="development"; python -m app.catalog.seed
+Run from Command Prompt:
+    set SECURESHOP_ENV=development && python -m app.catalog.seed
 Safe to run many times: a product is added only if its SKU does not exist yet.
+It refuses to run unless SECURESHOP_ENV=development.
 """
 from decimal import Decimal
 
@@ -66,6 +70,12 @@ def seed_products():
 
 
 if __name__ == "__main__":
+    import os
+    import sys
+
+    if os.environ.get("SECURESHOP_ENV") != "development":
+        sys.exit("Refusing to seed: set SECURESHOP_ENV=development (development databases only).")
+
     app = create_app()
     with app.app_context():
         count = seed_products()
