@@ -47,6 +47,7 @@
         </table>
       </div>
       <p><strong>Subtotal: {{ result.subtotal|money }} EGP</strong></p>
+      <p><a class="button" href="{{ url_for('checkout.checkout') }}">Proceed to checkout</a></p>
     {% else %}
       <p>Your cart is empty.</p>
       <p><a class="button" href="{{ url_for('catalog.product_list') }}">Browse products</a></p>

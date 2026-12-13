@@ -59,6 +59,8 @@ def test_view_cart_shows_db_price_and_subtotal(app, client):
     page = client.get("/cart").get_data(as_text=True)
     assert "12.50 EGP" in page
     assert "25.00 EGP" in page
+    assert 'href="/checkout"' in page
+    assert "Proceed to checkout" in page
 
 
 @pytest.mark.parametrize("bad", ["0", "-1", "1.5", "abc", "", " ", "100", "1000", "1e2", "٣", "99999999999"])
