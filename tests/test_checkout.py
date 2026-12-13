@@ -1,10 +1,15 @@
-"""Task 5: server-owned cart totals and checkout preview."""
+"""Server-owned cart totals, coupon integration and atomic checkout."""
+import re
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
 import pytest
+from sqlalchemy import update
 
+from app import create_app
+from app.config import TEST_CONFIG
 from app.extensions import db
-from app.models import Order, OrderItem, Product, User
+from app.models import Coupon, CouponRedemption, CreditLedger, Order, OrderItem, Product, User
 from app.services import checkout_service, coupon_gateway
 from app.services.checkout_service import build_checkout_preview, calculate_cart
 
@@ -22,6 +27,41 @@ def make_product(sku="SKU-1", name="Mug", price="10.00", stock=10, active=True):
     db.session.add(product)
     db.session.commit()
     return product
+
+
+def make_coupon(code="SAVE10", *, amount="10.00", kind="percent", max_uses=10):
+    coupon = Coupon(
+        code=code,
+        kind=kind,
+        amount=Decimal(amount),
+        expires_at=datetime.now(timezone.utc) + timedelta(days=1),
+        active=True,
+        max_uses=max_uses,
+        per_user_limit=1,
+        used_count=0,
+    )
+    db.session.add(coupon)
+    db.session.commit()
+    return coupon
+
+
+def authenticate_checkout_client(client, user, product):
+    user.confirmed_at = datetime.now(timezone.utc)
+    db.session.commit()
+    response = client.post(
+        "/login",
+        data={"email": user.email, "password": "correct horse battery staple"},
+    )
+    assert response.status_code == 302
+    with client.session_transaction() as browser_session:
+        browser_session["cart"] = {str(product.id): 1}
+
+
+def make_confirmed_user(email="buyer@example.com", credit="100.00"):
+    user = make_user(email=email, credit=credit)
+    user.confirmed_at = datetime.now(timezone.utc)
+    db.session.commit()
+    return user
 
 
 def assert_money(value):
@@ -157,6 +197,244 @@ def test_coupon_gateway_delegates_to_promotions_service_and_preserves_coupon_id(
         reason="Coupon applied.",
         coupon_id=42,
     )
+
+
+def test_real_coupon_preview_and_payment_use_validated_coupon_id(app):
+    user = make_confirmed_user(credit="50.00")
+    product = make_product(price="20.00", stock=10)
+    coupon = make_coupon()
+    cart = {str(product.id): 2}
+    now = datetime.now(timezone.utc)
+
+    preview = build_checkout_preview(user, cart, coupon.code, now)
+    order = checkout_service.pay_for_cart(user, cart, coupon.code, "coupon-order", now)
+
+    assert preview.discount == Decimal("4.00")
+    assert preview.coupon_valid is True
+    assert preview.coupon_id == coupon.id
+    assert order.subtotal == Decimal("40.00")
+    assert order.discount == Decimal("4.00")
+    assert order.total == Decimal("36.00")
+    assert order.items[0].unit_price_snapshot == Decimal("20.00")
+    assert db.session.get(User, user.id).credit_balance == Decimal("14.00")
+    assert db.session.get(Product, product.id).stock == 8
+    assert db.session.get(Coupon, coupon.id).used_count == 1
+    redemption = CouponRedemption.query.one()
+    assert (redemption.coupon_id, redemption.user_id, redemption.order_id) == (
+        coupon.id,
+        user.id,
+        order.id,
+    )
+    ledger = CreditLedger.query.one()
+    assert ledger.change == Decimal("-36.00")
+    assert ledger.balance_after == Decimal("14.00")
+
+
+def test_final_payment_rejects_coupon_that_became_invalid(app):
+    user = make_confirmed_user()
+    product = make_product()
+    coupon = make_coupon()
+    cart = {str(product.id): 1}
+    now = datetime.now(timezone.utc)
+
+    preview = build_checkout_preview(user, cart, coupon.code, now)
+    assert preview.coupon_valid
+    coupon.active = False
+    db.session.commit()
+
+    with pytest.raises(ValueError, match="This coupon cannot be applied"):
+        checkout_service.pay_for_cart(user, cart, coupon.code, "invalidated-coupon", now)
+
+    assert Order.query.count() == 0
+    assert db.session.get(User, user.id).credit_balance == Decimal("100.00")
+    assert db.session.get(Product, product.id).stock == 10
+    assert db.session.get(Coupon, coupon.id).used_count == 0
+
+
+def test_payment_rejects_changed_total_from_checkout_preview(app):
+    user = make_user()
+    product = make_product(price="10.00")
+    cart = {str(product.id): 1}
+    preview = build_checkout_preview(user, cart)
+
+    product.price = Decimal("12.00")
+    db.session.commit()
+
+    with pytest.raises(ValueError, match="Checkout total changed"):
+        checkout_service.pay_for_cart(
+            user,
+            cart,
+            "",
+            "changed-total",
+            datetime.now(timezone.utc),
+            expected_total=preview.total,
+        )
+
+    assert Order.query.count() == 0
+    assert db.session.get(User, user.id).credit_balance == Decimal("100.00")
+
+
+def test_checkout_rolls_back_order_credit_and_coupon_if_stock_changes(app, monkeypatch):
+    user = make_confirmed_user()
+    product = make_product()
+    coupon = make_coupon()
+    original_redeem = checkout_service.redeem_coupon
+
+    def redeem_then_exhaust_stock(coupon_id, user_id, order_id):
+        original_redeem(coupon_id, user_id, order_id)
+        db.session.execute(
+            update(Product)
+            .where(Product.id == product.id)
+            .values(stock=0)
+        )
+
+    monkeypatch.setattr(checkout_service, "redeem_coupon", redeem_then_exhaust_stock)
+
+    with pytest.raises(ValueError, match="Stock changed"):
+        checkout_service.pay_for_cart(
+            user,
+            {str(product.id): 1},
+            coupon.code,
+            "stock-race",
+            datetime.now(timezone.utc),
+        )
+
+    assert Order.query.count() == 0
+    assert CreditLedger.query.count() == 0
+    assert CouponRedemption.query.count() == 0
+    assert db.session.get(User, user.id).credit_balance == Decimal("100.00")
+    assert db.session.get(Product, product.id).stock == 10
+    assert db.session.get(Coupon, coupon.id).used_count == 0
+
+
+def test_apply_coupon_route_shows_uniform_failure_without_echoing_code(app, client, caplog):
+    user = make_user()
+    product = make_product()
+    authenticate_checkout_client(client, user, product)
+    code = "UNKNOWN-SECRET-CODE"
+
+    response = client.post("/checkout/apply-coupon", data={"coupon_code": code}, follow_redirects=True)
+
+    assert response.status_code == 200
+    assert response.get_data(as_text=True).count("This coupon cannot be applied.") == 1
+    assert code not in response.get_data(as_text=True)
+    assert code not in caplog.text
+    with client.session_transaction() as browser_session:
+        assert "checkout_coupon_code" not in browser_session
+
+
+def test_apply_coupon_route_applies_real_discount(app, client):
+    user = make_confirmed_user()
+    product = make_product(price="20.00")
+    coupon = make_coupon()
+    authenticate_checkout_client(client, user, product)
+
+    response = client.post(
+        "/checkout/apply-coupon",
+        data={"coupon_code": coupon.code},
+        follow_redirects=True,
+    )
+
+    assert response.status_code == 200
+    assert b"Discount: 2.00" in response.data
+    assert b"Total: 18.00" in response.data
+    with client.session_transaction() as browser_session:
+        assert browser_session["checkout_coupon_code"] == coupon.code
+    assert db.session.get(Coupon, coupon.id).used_count == 0
+    assert CouponRedemption.query.count() == 0
+    quote_token = re.search(rb'name="checkout_quote" value="([^"]+)"', response.data)
+    idempotency_key = re.search(rb'name="idempotency_key" value="([^"]+)"', response.data)
+    assert quote_token is not None and idempotency_key is not None
+
+    paid = client.post(
+        "/checkout",
+        data={
+            "checkout_quote": quote_token.group(1).decode(),
+            "idempotency_key": idempotency_key.group(1).decode(),
+            "coupon_code": coupon.code,
+        },
+    )
+
+    assert paid.status_code == 302
+    order = Order.query.one()
+    assert order.discount == Decimal("2.00")
+    assert order.total == Decimal("18.00")
+    assert db.session.get(Coupon, coupon.id).used_count == 1
+    assert CouponRedemption.query.one().order_id == order.id
+
+
+def test_checkout_route_rejects_stale_signed_quote(app, client):
+    user = make_user()
+    product = make_product(price="10.00")
+    authenticate_checkout_client(client, user, product)
+    page = client.get("/checkout")
+    quote_token = re.search(rb'name="checkout_quote" value="([^"]+)"', page.data)
+    idempotency_key = re.search(rb'name="idempotency_key" value="([^"]+)"', page.data)
+    assert quote_token is not None and idempotency_key is not None
+
+    product.price = Decimal("12.00")
+    db.session.commit()
+    response = client.post(
+        "/checkout",
+        data={
+            "checkout_quote": quote_token.group(1).decode(),
+            "idempotency_key": idempotency_key.group(1).decode(),
+            "coupon_code": "",
+        },
+    )
+
+    assert response.status_code == 302
+    assert Order.query.count() == 0
+    assert db.session.get(User, user.id).credit_balance == Decimal("100.00")
+
+
+def test_apply_coupon_route_requires_login_and_csrf(app, client):
+    assert client.post("/checkout/apply-coupon", data={"coupon_code": "SAVE10"}).status_code == 302
+
+    user = make_user()
+    product = make_product()
+    authenticate_checkout_client(client, user, product)
+    app.config["WTF_CSRF_ENABLED"] = True
+
+    assert client.post("/checkout/apply-coupon", data={"coupon_code": "SAVE10"}).status_code == 400
+    page = client.get("/checkout")
+    token = re.search(rb'name="csrf_token" value="([^"]+)"', page.data)
+    assert token is not None
+    response = client.post(
+        "/checkout/apply-coupon",
+        data={"csrf_token": token.group(1).decode(), "coupon_code": "NO-SUCH-COUPON"},
+    )
+    assert response.status_code == 302
+
+
+def test_apply_coupon_rate_limit_is_per_user(app, client):
+    rate_app = create_app({**TEST_CONFIG, "RATELIMIT_ENABLED": True})
+    with rate_app.app_context():
+        db.create_all()
+        try:
+            first_user = make_confirmed_user(email="first@example.com")
+            first_product = make_product()
+            first_client = rate_app.test_client()
+            authenticate_checkout_client(first_client, first_user, first_product)
+
+            responses = [
+                first_client.post("/checkout/apply-coupon", data={"coupon_code": "NOPE"})
+                for _ in range(11)
+            ]
+            assert [response.status_code for response in responses[:10]] == [302] * 10
+            assert responses[10].status_code == 429
+
+            second_user = make_confirmed_user(email="second@example.com")
+            second_product = make_product(sku="SKU-2")
+            second_client = rate_app.test_client()
+            authenticate_checkout_client(second_client, second_user, second_product)
+            assert second_client.post(
+                "/checkout/apply-coupon",
+                data={"coupon_code": "NOPE"},
+            ).status_code == 302
+        finally:
+            db.session.remove()
+            db.drop_all()
 
 
 @pytest.mark.parametrize(

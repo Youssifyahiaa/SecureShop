@@ -1,37 +1,8 @@
-"""Server-owned cart totals and checkout preview.
-
-Security rules
---------------
-* The session cart holds only {"<product id>": quantity}. Prices, totals, discounts,
-  user ids, roles and credit balances are NEVER read from the request or session;
-  prices come only from Product.price and credit only from the users table.
-* All money is Decimal, quantized to 0.01 with ROUND_HALF_UP.
-* Error messages are safe to show to the user (no internal details).
-
-Planned atomic payment transaction (Task 6; NOT implemented here)
------------------------------------------------------------------
-Inside ONE database transaction:
-
-1. Revalidate: rebuild the preview from the DB (calculate_cart + coupon) and refuse
-   if there are errors, the cart is empty, or the total changed.
-2. Debit credit with a conditional UPDATE:
-       UPDATE users SET credit_balance = credit_balance - :total
-       WHERE id = :uid AND credit_balance >= :total
-   and require rowcount == 1 (otherwise: insufficient credit, roll back).
-3. Insert the Order and its OrderItems (unit_price_snapshot = Product.price now).
-4. flush() so the order has an id.
-5. redeem_coupon(...) for the order (promotions), if a coupon was applied.
-6. Decrement stock with a conditional UPDATE per line:
-       UPDATE products SET stock = stock - :qty WHERE id = :pid AND stock >= :qty
-   and require rowcount == 1 for each line.
-7. Append a CreditLedger row (change = -total, balance_after, reason="checkout").
-8. ONE commit. Any error at any step -> rollback, nothing is persisted.
-"""
+"""Server-owned cart totals and atomic checkout payment."""
 from dataclasses import dataclass, field
 from decimal import ROUND_HALF_UP, Decimal
 
-from sqlalchemy import select
-from sqlalchemy import update
+from sqlalchemy import select, update
 
 from app.extensions import db
 from app.models.product import Product
@@ -78,6 +49,8 @@ class CheckoutPreview:
     credit_balance: Decimal
     coupon_reason: str
     can_pay: bool
+    coupon_valid: bool
+    coupon_id: int | None
 
 
 def calculate_cart(user, session_cart):
@@ -116,12 +89,16 @@ def _build_preview(user, session_cart, coupon_code, now):
 
     discount = ZERO
     coupon_reason = ""
+    coupon_valid = False
+    coupon_id = None
     code = coupon_code.strip() if isinstance(coupon_code, str) else ""
     if code:
         outcome = coupon_gateway.validate_coupon(user.id, code, cart.subtotal, now)
         coupon_reason = outcome.reason or ""
         if outcome.valid:
             discount = min(max(money(outcome.discount), ZERO), cart.subtotal)
+            coupon_valid = True
+            coupon_id = outcome.coupon_id
 
     total = max(money(cart.subtotal - discount), ZERO)
 
@@ -130,24 +107,35 @@ def _build_preview(user, session_cart, coupon_code, now):
     credit_balance = money(stored if stored is not None else ZERO)
 
     can_pay = (not cart.is_empty) and not cart.errors and total <= credit_balance
-    return CheckoutPreview(cart, discount, total, credit_balance, coupon_reason, can_pay)
+    return CheckoutPreview(
+        cart,
+        discount,
+        total,
+        credit_balance,
+        coupon_reason,
+        can_pay,
+        coupon_valid,
+        coupon_id,
+    )
 
 
-def pay_for_cart(user, session_cart, coupon_code, idempotency_key, now=None):
+def pay_for_cart(user, session_cart, coupon_code, idempotency_key, now=None, expected_total=None):
     """Revalidate and atomically charge store credit, stock and coupon use."""
     from datetime import datetime, timezone
 
     now = now or datetime.now(timezone.utc)
     try:
         preview = build_checkout_preview(user, session_cart, coupon_code, now)
+        code = coupon_code.strip() if isinstance(coupon_code, str) else ""
+        if code and (not preview.coupon_valid or preview.coupon_id is None):
+            raise ValueError("This coupon cannot be applied.")
+        if expected_total is not None and preview.total != money(expected_total):
+            raise ValueError("Checkout total changed. Please review checkout and try again.")
         if not preview.can_pay:
             raise ValueError("Your cart or balance changed. Review checkout and try again.")
 
-        coupon = coupon_gateway.validate_coupon(user.id, coupon_code, preview.cart.subtotal, now) if coupon_code else None
-        discount = min(max(money(coupon.discount), ZERO), preview.cart.subtotal) if coupon and coupon.valid else ZERO
-        total = max(money(preview.cart.subtotal - discount), ZERO)
-        if coupon_code and (coupon is None or not coupon.valid):
-            raise ValueError(coupon.reason if coupon else "This coupon cannot be applied.")
+        discount = preview.discount
+        total = preview.total
 
         # Debit conditionally so concurrent checkouts cannot overspend.
         debit = db.session.execute(
@@ -164,9 +152,8 @@ def pay_for_cart(user, session_cart, coupon_code, idempotency_key, now=None):
         db.session.add(order)
         db.session.flush()
 
-        if coupon and coupon.valid:
-            # The validator result's ID is the trusted redemption identifier.
-            redeem_coupon(coupon.coupon_id, user.id, order.id)
+        if code:
+            redeem_coupon(preview.coupon_id, user.id, order.id)
 
         for line in preview.cart.lines:
             changed = db.session.execute(

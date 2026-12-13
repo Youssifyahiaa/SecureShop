@@ -13,11 +13,17 @@
   {% if preview.coupon_reason %}<p>{{ preview.coupon_reason }}</p>{% endif %}
   <p>Total: {{ "%.2f"|format(preview.total) }}</p>
   <p>Store credit: {{ "%.2f"|format(preview.credit_balance) }}</p>
+  <form method="post" action="{{ url_for('checkout.apply_coupon') }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <label for="coupon_code">Coupon code</label>
+    <input id="coupon_code" name="coupon_code" maxlength="64" value="{{ coupon_code }}">
+    <button type="submit">Apply coupon</button>
+  </form>
   <form method="post">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
     <input type="hidden" name="idempotency_key" value="{{ idempotency_key }}">
-    <label for="coupon_code">Coupon code</label>
-    <input id="coupon_code" name="coupon_code" maxlength="64" value="{{ coupon_code }}">
+    <input type="hidden" name="checkout_quote" value="{{ quote_token }}">
+    <input type="hidden" name="coupon_code" value="{{ coupon_code }}">
     <button type="submit" {% if not preview.can_pay %}disabled{% endif %}>Pay with store credit</button>
   </form>
   {% endif %}
