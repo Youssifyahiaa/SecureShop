@@ -1,5 +1,6 @@
-from flask import (
+﻿from flask import (
     abort,
+    current_app,
     flash,
     redirect,
     render_template,
@@ -187,15 +188,20 @@ def change_user_role(user_id):
 
     # Record the successful change AFTER the database commit.
     # log_event uses its own independent transaction.
-    log_event(
-        event_type="role_changed",
-        user_id=target.id,
-        actor_id=current_user.id,
-        details={
-            "old_role": old_role,
-            "new_role": new_role
-        }
-    )
+    try:
+        log_event(
+            event_type="role_changed",
+            user_id=target.id,
+            actor_id=current_user.id,
+            details={
+                "old_role": old_role,
+                "new_role": new_role
+            }
+        )
+    except Exception:
+        current_app.logger.exception(
+            "Failed to record user role change audit event."
+        )
 
     flash("User role updated successfully.")
 

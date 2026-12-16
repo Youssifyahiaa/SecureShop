@@ -173,61 +173,15 @@ def reset_password(token):
     else:
         form = ResetPasswordForm()
 
-
-@bp.post("/logout")
-@login_required
-def logout():
-    logout_user()
-    session.clear()
-    return redirect(url_for("main.home"))
-
-
-@bp.route("/reset-password", methods=["GET", "POST"])
-@limiter.limit("5 per hour", methods=["POST"])
-def reset_request():
-    form = ResetRequestForm()
-    if form.validate_on_submit():
-        user = db.session.execute(db.select(User).filter_by(email=form.email.data)).scalar_one_or_none()
-        if user is not None:
-            user.reset_nonce = secrets.token_urlsafe(32)  # also invalidates any older reset link
-            db.session.commit()
-            token = make_reset_token(user.id, user.reset_nonce)
-            send_password_reset_email(user, url_for("auth.reset_password", token=token, _external=True))
-        # Identical response whether or not the account exists.
-        flash(_RESET_SENT)
-        return redirect(url_for("auth.reset_request"))
-    return render_template("auth/reset_request.html", form=form)
-
-
-def _user_for_reset_token(token):
-    """Return the user a reset token is valid for, or None (all failures look the same)."""
-    data = read_reset_token(token)
-    if data is None:
-        return None
-    uid, nonce = data
-    user = db.session.get(User, uid)
-    if user is None or not user.reset_nonce:
-        return None
-    if not hmac.compare_digest(user.reset_nonce.encode(), nonce.encode()):
-        return None
-    return user
-
-
-@bp.route("/reset-password/<token>", methods=["GET", "POST"])
-def reset_password(token):
-    user = _user_for_reset_token(token)
-    if user is None:
-        html, status = render_template("auth/reset_password.html", form=None, invalid_message=_RESET_INVALID), 400
-    else:
-        form = ResetPasswordForm()
         if form.validate_on_submit():
             user.set_password(form.password.data)
-            user.reset_nonce = None  # single use
-            user.session_version += 1  # logs out every existing session for this user
+            user.reset_nonce = None
+            user.session_version += 1
             db.session.commit()
+            clear_request_counter()
             flash(_RESET_DONE)
-            return redirect(url_for("auth.login"))  # never logged in automatically
+            return redirect(url_for("auth.login"))
         html, status = render_template("auth/reset_password.html", form=form, token=token), 200
     response = make_response(html, status)
-    response.headers["Referrer-Policy"] = "no-referrer"  # the URL contains the reset token
+    response.headers["Referrer-Policy"] = "no-referrer"
     return response

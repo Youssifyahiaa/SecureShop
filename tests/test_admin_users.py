@@ -417,3 +417,41 @@ def test_admin_user_search_escapes_xss(app, client):
 
     # Raw executable HTML must never appear.
     assert b"<script>alert(1)</script>" not in response.data
+
+def test_role_change_succeeds_when_audit_logging_fails(
+    app, client, monkeypatch
+):
+    register_login_route(app)
+
+    admin = create_user(
+        "Audit Failure Admin",
+        "audit-failure-admin@test.com",
+        role="admin"
+    )
+
+    customer = create_user(
+        "Audit Failure Customer",
+        "audit-failure-customer@test.com"
+    )
+
+    login_as(client, admin)
+
+    def fail_audit_logging(*args, **kwargs):
+        raise RuntimeError("Simulated audit database failure")
+
+    monkeypatch.setattr(
+        "app.admin.routes.log_event",
+        fail_audit_logging
+    )
+
+    response = client.post(
+        f"/admin/users/{customer.id}/role",
+        data={"role": "admin"}
+    )
+
+    assert response.status_code == 302
+
+    db.session.expire_all()
+    updated_customer = db.session.get(User, customer.id)
+
+    assert updated_customer.role == "admin"
