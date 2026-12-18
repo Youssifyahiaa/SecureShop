@@ -518,3 +518,113 @@ def test_order_items_relationship_and_constraints(app):
         with pytest.raises(IntegrityError):
             db.session.commit()
         db.session.rollback()
+
+
+# --- Coupon preview with real Coupon rows (no monkeypatching) -----------------
+# Requested in the review of PR #16: checkout must show exactly the discount the
+# promotions service computes from database values, and nothing for bad coupons.
+
+
+def test_valid_real_coupon_lowers_preview_total(app):
+    user = make_confirmed_user()
+    product = make_product(price="10.00")
+    coupon = make_coupon(code="SAVE10", amount="10.00")
+
+    preview = build_checkout_preview(
+        user, {str(product.id): 3}, coupon.code, datetime.now(timezone.utc)
+    )
+
+    assert preview.cart.subtotal == Decimal("30.00")
+    assert preview.discount == Decimal("3.00")
+    assert preview.total == Decimal("27.00")
+    assert preview.coupon_id == coupon.id
+
+
+def test_preview_without_now_still_applies_valid_coupon(app):
+    user = make_confirmed_user()
+    product = make_product(price="10.00")
+    make_coupon(code="SAVE10", amount="10.00")
+
+    # No time passed: the gateway must default to the current UTC time
+    # instead of rejecting every coupon.
+    preview = build_checkout_preview(user, {str(product.id): 2}, "SAVE10")
+
+    assert preview.discount == Decimal("2.00")
+    assert preview.total == Decimal("18.00")
+
+
+def test_gateway_defaults_now_when_none_given(app):
+    user = make_confirmed_user()
+    coupon = make_coupon(code="SAVE10", amount="10.00")
+
+    result = coupon_gateway.validate_coupon(user.id, "SAVE10", Decimal("50.00"))
+
+    assert result.valid is True
+    assert result.discount == Decimal("5.00")
+    assert result.coupon_id == coupon.id
+
+
+def test_fixed_coupon_bigger_than_subtotal_gives_zero_total(app):
+    user = make_confirmed_user()
+    product = make_product(price="10.00")
+    make_coupon(code="BIG500", kind="fixed", amount="500.00")
+
+    preview = build_checkout_preview(
+        user, {str(product.id): 1}, "BIG500", datetime.now(timezone.utc)
+    )
+
+    assert preview.discount == Decimal("10.00")
+    assert preview.total == Decimal("0.00")
+
+
+def test_customer_can_type_coupon_in_lowercase_with_spaces(app):
+    user = make_confirmed_user()
+    product = make_product(price="10.00")
+    coupon = make_coupon(code="SAVE10", amount="10.00")
+
+    preview = build_checkout_preview(
+        user, {str(product.id): 1}, "  save10 ", datetime.now(timezone.utc)
+    )
+
+    assert preview.discount == Decimal("1.00")
+    assert preview.coupon_id == coupon.id
+
+
+def _expire(coupon):
+    coupon.expires_at = datetime.now(timezone.utc) - timedelta(minutes=1)
+
+
+def _deactivate(coupon):
+    coupon.active = False
+
+
+def _assign_to_someone_else(coupon):
+    coupon.assigned_email = "someone.else@example.com"
+
+
+@pytest.mark.parametrize(
+    "code, change",
+    [
+        ("NOSUCHCODE", None),
+        ("SAVE10", _expire),
+        ("SAVE10", _deactivate),
+        ("SAVE10", _assign_to_someone_else),
+    ],
+    ids=["unknown", "expired", "inactive", "other-recipient"],
+)
+def test_bad_real_coupons_give_no_discount(app, code, change):
+    user = make_confirmed_user()
+    product = make_product(price="10.00")
+    coupon = make_coupon(code="SAVE10", amount="10.00")
+    if change is not None:
+        change(coupon)
+        db.session.commit()
+
+    preview = build_checkout_preview(
+        user, {str(product.id): 2}, code, datetime.now(timezone.utc)
+    )
+
+    assert preview.discount == Decimal("0.00")
+    assert preview.total == Decimal("20.00")
+    assert preview.coupon_id is None
+    assert preview.coupon_reason == "This coupon cannot be applied."
