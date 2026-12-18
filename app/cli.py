@@ -21,14 +21,14 @@ from app.promotions.seed import seed_demo_coupons
 
 # Demo-only credentials. Published in the README on purpose: never reuse them anywhere.
 DEMO_CUSTOMER = {
-    "email": "customer@secureshop.local",
+    "email": "customer@example.com",
     "name": "Demo Customer",
     "password": "Customer-Demo-Pass-2026!",
     "role": "customer",
     "credit": Decimal("100.00"),
 }
 DEMO_ADMIN = {
-    "email": "admin@secureshop.local",
+    "email": "admin@example.com",
     "name": "Demo Admin",
     "password": "Admin-Demo-Pass-2026!",
     "role": "admin",

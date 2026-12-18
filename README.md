@@ -145,8 +145,8 @@ After `flask --app app seed-dev`:
 
 | Role | Email | Password | Store credit |
 |---|---|---|---|
-| Customer | `customer@secureshop.local` | `Customer-Demo-Pass-2026!` | 100.00 (one `seed` ledger entry) |
-| Admin | `admin@secureshop.local` | `Admin-Demo-Pass-2026!` | 0.00 |
+| Customer | `customer@example.com` | `Customer-Demo-Pass-2026!` | 100.00 (one `seed` ledger entry) |
+| Admin | `admin@example.com` | `Admin-Demo-Pass-2026!` | 0.00 |
 
 Both accounts are already confirmed, so you can log in at http://127.0.0.1:5000/login straight
 away.
@@ -251,6 +251,13 @@ accounts (section 10).
 parent. Run `flask --app app db heads` to see both. If one of them is your unmerged migration,
 change its `down_revision` to the other head's revision ID, then run `flask --app app db upgrade`
 again. Never edit a migration that is already on `main` or belongs to someone else.
+
+**Demo login fails, or the newsletter form rejects the demo email.** The demo accounts used to
+be `customer@secureshop.local` and `admin@secureshop.local`. Email validation rejects `.local`
+(a reserved domain), so they are now `customer@example.com` and `admin@example.com` (section 10).
+If your local database still has the old accounts, either delete `instance/secureshop.db` and run
+`flask --app app db upgrade` and `flask --app app seed-dev` again (see above), or just run
+`flask --app app seed-dev`: it creates the new accounts, and the old ones are harmless.
 
 **`seed-dev only runs in development`.** Add `SECURESHOP_ENV=development` to your `.env`.
 

@@ -149,3 +149,27 @@ def test_seed_dev_refuses_coupons_outside_development(production_like_app):
     result = production_like_app.test_cli_runner().invoke(args=["seed-dev"])
     assert result.exit_code != 0
     assert db.session.scalar(select(func.count(Coupon.id))) == 0
+
+
+@pytest.mark.parametrize("account", [DEMO_CUSTOMER, DEMO_ADMIN], ids=["customer", "admin"])
+def test_demo_emails_pass_the_forms_email_validator(app, account):
+    """The seeded demo emails must pass the same Email() validator the forms use.
+
+    email-validator rejects reserved domains such as .local, which once made the
+    demo customer unable to use the newsletter form.
+    """
+    from app.promotions.forms import NewsletterForm
+
+    with app.test_request_context():
+        form = NewsletterForm(meta={"csrf": False}, data={"email": account["email"]})
+        assert form.validate(), form.errors
+
+
+def test_old_local_demo_domain_is_rejected_by_the_validator(app):
+    """Guards the reason for the change: .local addresses fail validation."""
+    from app.promotions.forms import NewsletterForm
+
+    with app.test_request_context():
+        form = NewsletterForm(meta={"csrf": False}, data={"email": "customer@secureshop.local"})
+        assert not form.validate()
+        assert "email" in form.errors
