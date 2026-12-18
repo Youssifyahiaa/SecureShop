@@ -12,9 +12,10 @@
 | PR-01 | Coupon codes not stored in one form; lowercase codes can never be redeemed | Medium | Ali | Fix in review (PR: canonical coupon codes) |
 | PR-02 | Fixed coupon worth 0.00 accepted and uses up a redemption | Low | Ali | Fix in review (same PR) |
 | PR-03 | Coupon gateway rejects every valid coupon when no time is passed | Low | Askar / Ali | Fix in review (same PR) |
-| PR-04 | Fresh database cannot be migrated (`table coupons already exists`) | High (availability) | Youssef | Reported |
+| PR-04 | Fresh database cannot be migrated (`table coupons already exists`) | High (availability) | Youssef | Fixed (PR #20), retested |
 | PR-05 | Newsletter confirmation emails limited per IP only | Low | Ali | Open (accepted risk, see below) |
 | PR-06 | Newsletter page missing from the site navigation | Info (usability) | Mark | Reported |
+| PR-07 | Coupon expiry entered in a non-UTC time zone is stored without its offset | Low | Ali | Fix in review (PR: canonical coupon codes) |
 
 ---
 
@@ -85,6 +86,11 @@
 - **Suggested fix:** make the migration create a table only if it does not
   exist yet, or turn it into a no-op if no real database depends on it.
 - **Status:** reported to Youssef (owner of migrations) on 18 Dec 2026.
+  **Fixed** in PR #20: the migration now creates only missing tables, and
+  `tests/test_migrations.py` runs the whole chain on an empty database.
+- **Retest (18 Dec 2026):** deleted `instance/secureshop.db`, ran
+  `flask --app app db upgrade`: every revision ran through to `c91095437c53`;
+  `flask --app app seed-dev` then created the demo accounts, 5 products and WELCOME10.
 
 ## PR-05: Newsletter confirmation emails limited per IP only
 
@@ -106,6 +112,26 @@
 - **Impact:** usability (F8): customers cannot find the newsletter signup that
   issues coupons.
 - **Status:** reported to Mark (navigation owner).
+
+## PR-07: Coupon expiry stored without its time-zone offset
+
+- **Where:** `Coupon.expires_at` (`app/models/promotion.py`) on SQLite
+- **Steps:** create a coupon whose `expires_at` is a timezone-aware time in
+  Cairo time (UTC+2), one hour from now. Read it back and validate the coupon
+  90 minutes later.
+- **Expected:** stored as the UTC instant; coupon rejected after one hour.
+- **Actual:** SQLite drops the offset, so the Cairo wall-clock time is stored
+  as if it were UTC. Read back as `05:17` instead of `03:17` UTC, and
+  `validate_coupon()` still accepted the coupon 90 minutes later.
+- **Impact:** any expiry entered in a non-UTC zone (for example from the planned
+  admin coupon form) lasts longer or shorter than intended, by the zone offset.
+- **Severity reasoning:** Low. Limited, time-bounded extra use of a discount;
+  needs an admin to enter a non-UTC time. Raised by Youssef's schema review
+  note that coupons use timezone-aware datetimes while other tables use naive UTC.
+- **Fix:** `@validates("expires_at")` converts aware values to UTC and treats
+  naive values as UTC before saving.
+- **Retest:** `test_coupon_expiry_in_other_time_zone_is_stored_as_utc`,
+  `test_naive_coupon_expiry_is_treated_as_utc`.
 
 ---
 
