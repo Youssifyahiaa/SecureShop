@@ -9,13 +9,13 @@
 
 | ID | Title | Severity | Owner | Status |
 |---|---|---|---|---|
-| PR-01 | Coupon codes not stored in one form; lowercase codes can never be redeemed | Medium | Ali | Fix in review (PR: canonical coupon codes) |
-| PR-02 | Fixed coupon worth 0.00 accepted and uses up a redemption | Low | Ali | Fix in review (same PR) |
-| PR-03 | Coupon gateway rejects every valid coupon when no time is passed | Low | Askar / Ali | Fix in review (same PR) |
+| PR-01 | Coupon codes not stored in one form; lowercase codes can never be redeemed | Medium | Ali | Fixed (PR #19), retested |
+| PR-02 | Fixed coupon worth 0.00 accepted and uses up a redemption | Low | Ali | Fixed (PR #19), retested |
+| PR-03 | Coupon gateway rejects every valid coupon when no time is passed | Low | Askar / Ali | Fixed (PR #19), retested |
 | PR-04 | Fresh database cannot be migrated (`table coupons already exists`) | High (availability) | Youssef | Fixed (PR #20), retested |
-| PR-05 | Newsletter confirmation emails limited per IP only | Low | Ali | Open (accepted risk, see below) |
+| PR-05 | Newsletter confirmation emails limited per IP only | Low | Ali | Fix in review (PR: limit newsletter confirmation emails per address) |
 | PR-06 | Newsletter page missing from the site navigation | Info (usability) | Mark | Reported |
-| PR-07 | Coupon expiry entered in a non-UTC time zone is stored without its offset | Low | Ali | Fix in review (PR: canonical coupon codes) |
+| PR-07 | Coupon expiry entered in a non-UTC time zone is stored without its offset | Low | Ali | Fixed (PR #19), retested |
 
 ---
 
@@ -102,9 +102,15 @@
   victim receives at most one coupon; 3 requests per minute per address;
   `X-Forwarded-For` is not trusted.
 - **Severity reasoning:** Low. Nuisance only; no account or financial impact.
-- **Possible improvement:** also limit confirmation emails per target address
-  (for example one per hour per normalized email).
-- **Status:** open; documented as accepted risk unless time allows the change.
+- **Fix:** `app/promotions/routes.py` now also allows at most one confirmation
+  email per address every 10 minutes, whatever the source IP. The limiter key is
+  a SHA-256 hash of the normalized address, so no email is kept in limiter
+  storage, and every request gets the same generic message.
+- **Retest:** `tests/test_newsletter_email_throttle.py`: 10 requests from 10
+  different IPs deliver exactly one email; case variants count as one address;
+  other addresses and the IP limit (429 on the 4th request) are unaffected.
+  Three of these tests fail without the fix.
+- **Status:** fix in review.
 
 ## PR-06: Newsletter missing from navigation
 
