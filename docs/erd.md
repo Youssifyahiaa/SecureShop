@@ -4,7 +4,8 @@ This diagram is built from the SQLAlchemy models in `app/models/`. It was checke
 `flask --app app db upgrade` database: Alembic `compare_metadata` reports no difference between the
 models and the migrated schema. It lists only what is in the code.
 
-The diagram has 9 tables (plus Alembic's own `alembic_version`). All money columns are
+The diagram has 9 tables (plus Alembic's own `alembic_version`) and one read-only SQL view,
+`purchases`, which stores no data (see [below](#purchases-view-migration-a7d3e5f1b2c4)). All money columns are
 `Numeric(10, 2)` and are read as Python `Decimal`. No foreign key declares `ondelete`, so every one
 uses the default `NO ACTION`. SQLite foreign keys are switched on for every connection (`PRAGMA
 foreign_keys=ON` in `app/extensions.py`), so you cannot delete a row while another row still
@@ -26,6 +27,8 @@ erDiagram
     coupons ||--o| newsletter_subscribers : "issued to"
     users |o--o{ audit_logs : "subject (user_id)"
     users |o--o{ audit_logs : "actor (actor_id)"
+    order_items ||..|| purchases : "VIEW: one row per order item"
+    orders ||..o{ purchases : "VIEW: user_id, created_at"
 
     users {
         int id PK
@@ -121,7 +124,20 @@ erDiagram
         string ip_address
         text details "JSON, max 2048 bytes (app)"
     }
+
+    purchases {
+        int order_item_id "order_items.id"
+        int user_id "orders.user_id"
+        int product_id "order_items.product_id"
+        int quantity "order_items.quantity"
+        decimal unit_price_snapshot "order_items.unit_price_snapshot"
+        int order_id "order_items.order_id"
+        datetime purchased_at "orders.created_at"
+    }
 ```
+
+`purchases` is drawn with dotted lines because it is a SQL VIEW, not a table: it has no keys or
+constraints of its own and every row is computed from `order_items JOIN orders` at query time.
 
 Two links are made by matching email, not by a foreign key: `coupons.assigned_email` and
 `newsletter_subscribers.email`. A newsletter subscriber does not need to be a registered user.
@@ -200,6 +216,15 @@ Two links are made by matching email, not by a foreign key: `coupons.assigned_em
 | Purpose | Security audit trail: role changes, profile updates and admin session-risk decisions. Written in its own transaction by `app/admin/audit.py`. |
 | Key constraints | PK `id`. FK `user_id → users.id` (nullable, the subject), FK `actor_id → users.id` (nullable, who did it). Indexes `ix_audit_logs_created_at`, `ix_audit_logs_event_type`. No CHECK constraints. The 2048-byte limit on `details` and the redaction of sensitive keys are done in application code. |
 
+### `purchases` (VIEW, migration `a7d3e5f1b2c4`)
+
+| | |
+|---|---|
+| Owner | Youssef (DB / schema) |
+| Purpose | Read-only "user X bought product Y" view for demos and checking the shared demo database: `SELECT * FROM purchases`. |
+| Definition | `SELECT order_items.id AS order_item_id, orders.user_id, order_items.product_id, order_items.quantity, order_items.unit_price_snapshot, order_items.order_id, orders.created_at AS purchased_at FROM order_items JOIN orders ON orders.id = order_items.order_id` |
+| Key constraints | None: it is a view, so it holds no rows and cannot drift from `order_items` and `orders`. Not mapped by any model; SQLite autogenerate ignores views, so `flask --app app db check` stays clean. The app never writes to it. Downgrade drops it. |
+
 ## Known limitations and design decisions
 
 Some rules are enforced by the application rather than by the database. Each one below was a
@@ -222,5 +247,6 @@ deliberate choice; any of them could become a DB constraint in a future migratio
 `4638f54b556b` users → `0f270982d8f6` orders, credit_ledger → `813a0be90467` users.session_version,
 reset_nonce → `dee020207753` products → `25afbcaf1520` order_items → `92ecec16cbbf` coupons,
 newsletter_subscribers, coupon_redemptions → `4ca663e1d523` audit_logs → `45f42c07a68f` corrective
-(creates a missing table only; no-op on a fresh database). One head. `tests/test_migrations.py`
+(creates a missing table only; no-op on a fresh database) → `c91095437c53` normalized coupon codes,
+fixed coupons > 0 → `a7d3e5f1b2c4` `purchases` view. One head. `tests/test_migrations.py`
 runs the full chain on a new SQLite file.

@@ -16,7 +16,8 @@ flowchart LR
         O["SQLAlchemy ORM models (see erd.md)<br/>User, Order, OrderItem, CreditLedger, Product,<br/>Coupon, CouponRedemption, NewsletterSubscriber, AuditLog"]
         R --> C --> S --> O
     end
-    O -->|parameterised SQL, FK + CHECK constraints| D[(SQLite<br/>instance/secureshop.db)]
+    O -->|parameterised SQL, FK + CHECK constraints| D[(SQLite<br/>instance/secureshop.db<br/>+ purchases view)]
+    X[("database/secureshop_shared.db<br/>tracked demo DB, read-only for the app")] -.->|"flask use-shared-db copies, then migrates"| D
     S -.->|no MAIL_SERVER| M[/"Dev outbox<br/>instance/dev_mail/*.txt"/]
 ```
 
@@ -57,6 +58,26 @@ total requires a fresh review. On final POST, checkout validates again, conditio
 creates the order, flushes it, redeems the validated coupon ID, conditionally decrements stock, adds
 the credit-ledger entry and commits once. Failures roll back the transaction.
 
+## Databases: local and shared demo
+
+The app only ever opens `instance/secureshop.db` (Git-ignored). `database/secureshop_shared.db` is
+a committed demo database that gives the whole team identical starting data:
+
+- `flask --app app build-shared-db` (DB owner only, `SECURESHOP_ENV=development`) deletes the
+  file and rebuilds it from scratch with a separate app instance bound to it: every Alembic
+  migration, then the `seed-dev` data (demo customer and admin, six team customers with 100.00
+  seed credit each, demo products, `WELCOME10`). It never copies the local database, so audit
+  logs, orders and other local activity cannot be committed.
+- `flask --app app use-shared-db --yes` copies it over the local database and runs
+  `upgrade head`, so a copy built before newer migrations is brought up to date.
+
+Purchases made while running the app go to the local copy, so the tracked file stays unchanged
+and `git pull` does not conflict on it.
+
+The `purchases` SQL view (`order_items JOIN orders`) exposes each purchase as
+`user_id`, `product_id`, `quantity`, `unit_price_snapshot`, `order_id`, `purchased_at`. It stores no
+data and is not mapped by any model; see [erd.md](erd.md#purchases-view-migration-a7d3e5f1b2c4).
+
 ## Account and admin
 
 All `/account` routes need a logged-in user (`@login_required`) and read or change only
@@ -84,9 +105,9 @@ uses its own transaction, redacts sensitive keys and caps `details` at 2048 byte
 | Boundary | What crosses it | Controls in place |
 |---|---|---|
 | **Browser ↔ server** | Form data, URL parameters, session cookie | CSRF token on every POST. Server-side WTForms validation. Rate limits on register, login, reset, newsletter and coupon application. Session cookie is `HttpOnly`, `SameSite=Lax`, and `Secure` when `SESSION_COOKIE_SECURE=true`. Session lifetime 30 min. 1 MB request limit. Jinja2 auto-escaping. Generic error pages with no stack traces. Login and reset responses do not reveal whether an account exists. Prices, totals, roles and credit are never taken from the client. The session cart holds only product ids and quantities, and is sanitised on every read. |
-| **Server ↔ database** | ORM queries and writes | SQLAlchemy builds parameterised queries. Passwords are stored only as Argon2id hashes. Money is `Numeric(10,2)` / `Decimal`. CHECK constraints (non-negative balances and totals, positive quantities), foreign keys (enabled on every SQLite connection) and unique constraints (user email, product SKU, coupon code, newsletter email, order idempotency key, one coupon redemption per order). Security-relevant admin and account actions are written to `audit_logs`. Every store-credit change is a `CreditLedger` row. The schema changes only through Alembic migrations. The DB file lives in the Git-ignored `instance/` folder. |
+| **Server ↔ database** | ORM queries and writes | SQLAlchemy builds parameterised queries. Passwords are stored only as Argon2id hashes. Money is `Numeric(10,2)` / `Decimal`. CHECK constraints (non-negative balances and totals, positive quantities), foreign keys (enabled on every SQLite connection) and unique constraints (user email, product SKU, coupon code, newsletter email, order idempotency key, one coupon redemption per order). Security-relevant admin and account actions are written to `audit_logs`. Every store-credit change is a `CreditLedger` row. The schema changes only through Alembic migrations. The DB file lives in the Git-ignored `instance/` folder. The only tracked DB, `database/secureshop_shared.db`, holds demo data only and is built from migrations + seed, never copied from a used database. |
 | **Server → dev mail outbox** | Confirmation and reset emails | With no `MAIL_SERVER`, emails are written to `instance/dev_mail/*.txt` (Git-ignored) and never sent. The log shows only a masked recipient, never the body, link or token. Links are signed, time-limited tokens. A reset token is single-use, bound to a nonce that is replaced on every request. |
 
 Secrets (`SECRET_KEY`, SMTP password) come only from `.env`, which is Git-ignored. The app refuses
-to start without a key, or with the `.env.example` placeholder. The `seed-dev` command refuses to
-run unless `SECURESHOP_ENV=development`.
+to start without a key, or with the `.env.example` placeholder. The `seed-dev`, `build-shared-db` and
+`use-shared-db` commands refuse to run unless `SECURESHOP_ENV=development`.
