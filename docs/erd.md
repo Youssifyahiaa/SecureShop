@@ -200,6 +200,23 @@ Two links are made by matching email, not by a foreign key: `coupons.assigned_em
 | Purpose | Security audit trail: role changes, profile updates and admin session-risk decisions. Written in its own transaction by `app/admin/audit.py`. |
 | Key constraints | PK `id`. FK `user_id → users.id` (nullable, the subject), FK `actor_id → users.id` (nullable, who did it). Indexes `ix_audit_logs_created_at`, `ix_audit_logs_event_type`. No CHECK constraints. The 2048-byte limit on `details` and the redaction of sensitive keys are done in application code. |
 
+## Known limitations and design decisions
+
+Some rules are enforced by the application rather than by the database. Each one below was a
+deliberate choice; any of them could become a DB constraint in a future migration.
+
+- **`users.role` has no DB CHECK constraint.** Allowed roles are enforced by the application: new
+  accounts are always created as `customer`, and only the admin routes can change a role.
+- **`orders.status` values and `total = subtotal - discount` are not checked by the database.**
+  The checkout service computes the amounts and sets the status, and it is the only code that
+  writes orders.
+- **No `ondelete` cascades, on purpose.** Orders, credit ledger rows and audit log rows are
+  financial and accountability records. They must never be deleted together with a user, so the
+  schema does not cascade a user delete into them.
+- **Missing indexes on `order_items.product_id`, `credit_ledger.order_id`, `audit_logs.user_id`
+  and `audit_logs.actor_id`.** This is a performance note only, not a correctness or security
+  issue; the tables are small at this scale.
+
 ## Migration chain
 
 `4638f54b556b` users → `0f270982d8f6` orders, credit_ledger → `813a0be90467` users.session_version,

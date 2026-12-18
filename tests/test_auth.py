@@ -365,18 +365,9 @@ def test_logout_requires_login(client):
     assert r.status_code == 302 and "/login" in r.headers["Location"]
 
 
-def test_logout_requires_csrf():
-    app = create_app({**TEST_CONFIG, "WTF_CSRF_ENABLED": True})
-    with app.app_context():
-        db.create_all()
-        make_user()
-        c = app.test_client()
-        with c.session_transaction() as s:
-            s["_user_id"] = "1"
-            s["_fresh"] = True
-        assert c.post("/logout").status_code == 400
-        db.session.remove()
-        db.drop_all()
+# Logged-in logout without a CSRF token (400, still logged in) is covered end to end by
+# tests/test_auth_regression.py::test_logout_is_post_and_csrf_only.
+
 
 def test_logout_clears_login_risk_baselines(client):
     make_user()

@@ -1,4 +1,4 @@
-﻿import hashlib
+import hashlib
 import hmac
 import secrets
 from datetime import datetime, timezone
@@ -18,6 +18,7 @@ from .forms import LoginForm, RegistrationForm, ResetPasswordForm, ResetRequestF
 from .session_tracking import clear_request_counter
 from .tokens import make_confirm_token, make_reset_token, read_confirm_token, read_reset_token
 
+# Generic messages: responses never reveal whether an email has an account.
 _GENERIC = "If this email can be used, you will receive a confirmation email."
 _BAD_LOGIN = "Invalid email or password."
 _UNCONFIRMED = "Please confirm your email before logging in."
@@ -45,6 +46,7 @@ def redirect_to_next(default_endpoint="main.home"):
     return redirect(_safe_next(request.args.get("next")) or url_for(default_endpoint))
 
 
+# Rate limit: POST only, so account creation cannot be scripted at volume.
 @bp.route("/register", methods=["GET", "POST"])
 @limiter.limit("10 per hour", methods=["POST"])
 def register():
@@ -52,6 +54,7 @@ def register():
     if form.validate_on_submit():
         email = form.email.data
         if not db.session.execute(db.select(User.id).filter_by(email=email)).first():
+            # Only name, email and password come from the request; everything else is server-set.
             user = User(name=form.name.data, email=email, role="customer")
             user.set_password(form.password.data)
             db.session.add(user)
@@ -62,6 +65,7 @@ def register():
             else:
                 token = make_confirm_token(user.id)
                 send_confirmation_email(user, url_for("auth.confirm_email", token=token, _external=True))
+        # Identical response whether or not the email already existed.
         flash(_GENERIC)
         return redirect(url_for("main.home"))
     return render_template("auth/register.html", form=form)
@@ -85,6 +89,7 @@ def confirm_email(token):
     return render_template("auth/confirm_result.html", message=message)
 
 
+# Rate limit: 5 login attempts per minute slows password guessing.
 @bp.route("/login", methods=["GET", "POST"])
 @limiter.limit("5 per minute", methods=["POST"])
 def login():
@@ -92,14 +97,19 @@ def login():
     if form.validate_on_submit():
         user = db.session.execute(db.select(User).filter_by(email=form.email.data)).scalar_one_or_none()
         if user is None or not user.check_password(form.password.data):
+            # Same generic message for unknown email and wrong password (no account enumeration).
             flash(_BAD_LOGIN)
             return render_template("auth/login.html", form=form)
+        # Only reached after the password was correct.
         if not user.is_confirmed:
             flash(_UNCONFIRMED)
             return render_template("auth/login.html", form=form)
 
+        # Persists a possible password rehash.
         db.session.commit()
+        # The sanitized guest cart is the only key carried over.
         guest_cart = _sanitize_cart(session.get("cart"))
+        # Prevent session fixation: discard the pre-login session before login_user.
         session.clear()
 
         if guest_cart:
@@ -120,13 +130,16 @@ def login():
         # Initialize administrator request tracking.
         session["admin_request_timestamps"] = []
 
+        # Safe ?next= redirect: only relative paths on this site are followed.
         return redirect_to_next()
 
     if request.method == "POST" and "csrf_token" not in form.errors:
+        # E.g. empty fields: same generic message.
         flash(_BAD_LOGIN)
     return render_template("auth/login.html", form=form)
 
 
+# Logout is POST only and needs a valid CSRF token, so another site cannot log a user out.
 @bp.post("/logout")
 @login_required
 def logout():
@@ -135,6 +148,7 @@ def logout():
     return redirect(url_for("main.home"))
 
 
+# Rate limit: 5 reset requests per hour limits email flooding.
 @bp.route("/reset-password", methods=["GET", "POST"])
 @limiter.limit("5 per hour", methods=["POST"])
 def reset_request():
@@ -142,10 +156,12 @@ def reset_request():
     if form.validate_on_submit():
         user = db.session.execute(db.select(User).filter_by(email=form.email.data)).scalar_one_or_none()
         if user is not None:
+            # New nonce per request: also invalidates any older reset link.
             user.reset_nonce = secrets.token_urlsafe(32)
             db.session.commit()
             token = make_reset_token(user.id, user.reset_nonce)
             send_password_reset_email(user, url_for("auth.reset_password", token=token, _external=True))
+        # Identical response whether or not the account exists.
         flash(_RESET_SENT)
         return redirect(url_for("auth.reset_request"))
     return render_template("auth/reset_request.html", form=form)
@@ -153,6 +169,7 @@ def reset_request():
 
 def _user_for_reset_token(token):
     """Return the user a reset token is valid for, or None (all failures look the same)."""
+    # Signed token, expires after 30 minutes (RESET_TOKEN_MAX_AGE).
     data = read_reset_token(token)
     if data is None:
         return None
@@ -160,6 +177,7 @@ def _user_for_reset_token(token):
     user = db.session.get(User, uid)
     if user is None or not user.reset_nonce:
         return None
+    # Constant-time nonce comparison; a used or replaced nonce fails here.
     if not hmac.compare_digest(user.reset_nonce.encode(), nonce.encode()):
         return None
     return user
@@ -175,13 +193,17 @@ def reset_password(token):
 
         if form.validate_on_submit():
             user.set_password(form.password.data)
+            # Single use: clearing the nonce invalidates this link.
             user.reset_nonce = None
+            # session_version bump logs out every existing session for this user.
             user.session_version += 1
             db.session.commit()
             clear_request_counter()
             flash(_RESET_DONE)
+            # Never logged in automatically after a reset.
             return redirect(url_for("auth.login"))
         html, status = render_template("auth/reset_password.html", form=form, token=token), 200
     response = make_response(html, status)
+    # The URL contains the reset token: do not leak it via Referer.
     response.headers["Referrer-Policy"] = "no-referrer"
     return response
