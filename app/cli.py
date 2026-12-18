@@ -49,7 +49,7 @@ TEAM_ACCOUNTS = tuple(
         "name": first,
         "password": TEAM_PASSWORD,
         "role": "customer",
-        "credit": Decimal("100.00"),
+        "credit": Decimal("1000.00"),
     }
     for first in ("Youssef", "Mark", "Askar", "Sandy", "Ali", "Saif")
 )

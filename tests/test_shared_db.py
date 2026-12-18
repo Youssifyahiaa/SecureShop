@@ -180,10 +180,10 @@ def test_team_seed_creates_confirmed_customers_with_seed_credit(app):
     for spec in TEAM_ACCOUNTS:
         user = db.session.execute(select(User).where(User.email == spec["email"])).scalar_one()
         assert user.is_confirmed and user.role == "customer"
-        assert user.credit_balance == Decimal("100.00")
+        assert user.credit_balance == Decimal("1000.00")
         assert user.check_password(TEAM_PASSWORD)
         ledger = db.session.execute(select(CreditLedger).where(CreditLedger.user_id == user.id)).scalars().all()
-        assert [(row.reason, row.change) for row in ledger] == [("seed", Decimal("100.00"))]
+        assert [(row.reason, row.change) for row in ledger] == [("seed", Decimal("1000.00"))]
 
 
 def test_team_seed_is_idempotent(app):

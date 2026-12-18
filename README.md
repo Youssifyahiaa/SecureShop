@@ -144,7 +144,7 @@ never change the tracked file, and `git pull` never conflicts on it.
 
 ### Team accounts
 
-All six are confirmed customers with 100.00 store credit (one `seed` ledger entry each), on top of
+All six are confirmed customers with 1000.00 store credit (one `seed` ledger entry each), on top of
 the demo customer and admin in section 11.
 
 | Member | Email | Password |

@@ -65,7 +65,7 @@ a committed demo database that gives the whole team identical starting data:
 
 - `flask --app app build-shared-db` (DB owner only, `SECURESHOP_ENV=development`) deletes the
   file and rebuilds it from scratch with a separate app instance bound to it: every Alembic
-  migration, then the `seed-dev` data (demo customer and admin, six team customers with 100.00
+  migration, then the `seed-dev` data (demo customer and admin, six team customers with 1000.00
   seed credit each, demo products, `WELCOME10`). It never copies the local database, so audit
   logs, orders and other local activity cannot be committed.
 - `flask --app app use-shared-db --yes` copies it over the local database and runs
