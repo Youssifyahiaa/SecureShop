@@ -7,7 +7,6 @@ upgrade` does on a new clone. A migration that only works on someone's
 existing database (for example one that re-creates a table an earlier
 revision already made) fails here.
 """
-import logging
 from pathlib import Path
 
 import pytest  # pyright: ignore[reportMissingImports]
@@ -20,28 +19,6 @@ from app.config import TEST_CONFIG
 from app.extensions import db, migrate
 
 MIGRATIONS_DIR = str(Path(__file__).resolve().parent.parent / "migrations")
-
-
-@pytest.fixture
-def preserve_logging():
-    """migrations/env.py calls logging.config.fileConfig(), which disables
-    every logger that already exists and replaces the root handlers. Restore
-    the previous state so later tests (caplog) are unaffected."""
-    root = logging.getLogger()
-    saved_root = (root.level, list(root.handlers))
-    saved = {
-        name: (lg.disabled, lg.level, list(lg.handlers), lg.propagate)
-        for name, lg in logging.Logger.manager.loggerDict.items()
-        if isinstance(lg, logging.Logger)
-    }
-    yield
-    root.setLevel(saved_root[0])
-    root.handlers[:] = saved_root[1]
-    for name, (disabled, level, handlers, propagate) in saved.items():
-        lg = logging.getLogger(name)
-        lg.disabled, lg.propagate = disabled, propagate
-        lg.setLevel(level)
-        lg.handlers[:] = handlers
 
 
 @pytest.fixture

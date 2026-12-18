@@ -273,8 +273,12 @@ again. Never edit a migration that is already on `main` or belongs to someone el
 - [Data Flow Diagram](docs/data_flow_diagram.md)
 
 ### Database Documentation
-- [Database Entity Relationship Diagram](docs/database_erd.md)
-- [Database Schema](docs/database_schema.md)
+- [ERD and schema review (all 9 tables, checked against a migrated database)](docs/erd.md)
+- [Database Entity Relationship Diagram, Phase 1 (4 tables)](docs/database_erd.md)
+- [Database Schema, Phase 1](docs/database_schema.md)
+
+### Auth Regression Evidence
+- [Integrated auth regression](docs/auth_regression.md)
 
 ### Security Evidence
 - [Security Evidence Directory](docs/evidence/)
