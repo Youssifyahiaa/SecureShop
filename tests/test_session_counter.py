@@ -116,7 +116,11 @@ def test_keys_gone_after_password_reset_in_same_session(client, clock):
     login(client)
     client.get("/")
     assert set(counter(client)) == set(KEYS)
+    with client.session_transaction() as s:
+        assert "admin_request_timestamps" in s
     _reset_password(client)
+    with client.session_transaction() as s:
+        assert "admin_request_timestamps" not in s
     assert counter(client) == {}
 
 

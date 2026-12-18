@@ -46,12 +46,15 @@ def login_as(client, user):
 
     assert response.status_code == 204
 def test_visitor_cannot_access_admin(app, client):
+    from urllib.parse import parse_qs, urlsplit
 
     register_test_route(app)
-
-    response = client.get("/_test/admin-only")
-
-    assert response.status_code == 302
+    for target in ("/_test/admin-only", "/_test/admin-only?tab=users&page=2"):
+        response = client.get(target, follow_redirects=False)
+        assert response.status_code == 302
+        location = urlsplit(response.headers["Location"])
+        assert location.path == "/login"
+        assert parse_qs(location.query).get("next") == [target]
 
 def test_customer_cannot_access_admin(app, client):
 

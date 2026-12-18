@@ -28,10 +28,8 @@ def admin_required(view):
 
         # 1. Require authentication.
         if not current_user.is_authenticated:
-            return redirect(
-                url_for("auth.login", next=request.url)
-            )
-
+            next_path = request.full_path if request.query_string else request.path
+            return redirect(url_for("auth.login", next=next_path))
         # 2. Require the administrator role.
         if current_user.role != "admin":
             abort(403)
