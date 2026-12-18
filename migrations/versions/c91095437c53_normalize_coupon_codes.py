@@ -29,7 +29,6 @@ import sqlalchemy as sa
 
 # revision identifiers, used by Alembic.
 revision = "c91095437c53"
-# TODO before merging: set to the head Youssef posts after fixing 45f42c07a68f.
 down_revision = "45f42c07a68f"
 branch_labels = None
 depends_on = None
