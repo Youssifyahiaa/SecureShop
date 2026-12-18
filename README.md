@@ -223,6 +223,30 @@ from app.extensions import db, login_manager, csrf, limiter, migrate
 
 **`no such table: ...`.** The database has not been migrated. Run `flask --app app db upgrade`.
 
+**Your local database is in a bad state** (`db upgrade` fails with `table ... already exists`,
+a table or column is missing, or the app errors on pages that work for everyone else). Your
+`instance/secureshop.db` only holds local demo data, so rebuild it from the migrations. Stop the
+server first, then run:
+
+Windows (PowerShell):
+
+```
+Remove-Item instance\secureshop.db
+flask --app app db upgrade
+flask --app app seed-dev
+```
+
+macOS/Linux:
+
+```
+rm instance/secureshop.db
+flask --app app db upgrade
+flask --app app seed-dev
+```
+
+This deletes every account, order and coupon you created locally and recreates the two demo
+accounts (section 10).
+
 **`Multiple head revisions are present`.** Two branches each added a migration on top of the same
 parent. Run `flask --app app db heads` to see both. If one of them is your unmerged migration,
 change its `down_revision` to the other head's revision ID, then run `flask --app app db upgrade`
