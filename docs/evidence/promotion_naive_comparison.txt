@@ -1,0 +1,15 @@
+﻿Target commit: 00e968b
+============================= test session starts =============================
+platform win32 -- Python 3.13.5, pytest-9.2.0, pluggy-1.7.0 -- E:\University & Other\Year 4\Semester 1\Software Security\Project\SecureShop\.venv\Scripts\python.exe
+cachedir: .pytest_cache
+rootdir: E:\University & Other\Year 4\Semester 1\Software Security\Project\SecureShop
+configfile: pytest.ini
+collecting ... collected 5 items
+
+tests/test_naive_promotions_demo.py::test_sql_injection_naive_vs_secure PASSED [ 20%]
+tests/test_naive_promotions_demo.py::test_xss_naive_vs_secure PASSED     [ 40%]
+tests/test_naive_promotions_demo.py::test_forged_discount_naive_vs_secure PASSED [ 60%]
+tests/test_naive_promotions_demo.py::test_double_spend_naive_vs_secure PASSED [ 80%]
+tests/test_naive_promotions_demo.py::test_enumeration_naive_vs_secure PASSED [100%]
+
+============================== 5 passed in 1.35s ==============================
