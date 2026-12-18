@@ -119,6 +119,21 @@ class Coupon(db.Model):
             return value.strip().upper()
         return value
 
+    @validates("expires_at")
+    def _expires_at_in_utc(self, key, value):
+        """Store expiry as a UTC instant.
+
+        SQLite keeps no time-zone offset, so a value entered in another zone
+        (for example Cairo, UTC+2) would otherwise be saved as if it were UTC.
+        Aware values are converted to UTC; naive values are treated as UTC,
+        the same convention the rest of the schema uses.
+        """
+        if isinstance(value, datetime):
+            if value.tzinfo is None or value.utcoffset() is None:
+                return value.replace(tzinfo=timezone.utc)
+            return value.astimezone(timezone.utc)
+        return value
+
     @validates("assigned_email")
     def _normalize_assigned_email(self, key, value):
         """Store recipient emails trimmed and lowercase; blank means public."""

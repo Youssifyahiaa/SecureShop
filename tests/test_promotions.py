@@ -1844,3 +1844,46 @@ def test_seed_does_not_touch_existing_welcome10(app):
     assert seed_demo_coupons() == 0
     coupon = db.session.scalar(select(Coupon))
     assert (coupon.max_uses, coupon.used_count) == (3, 2)
+
+
+# --- Phase 2: coupon expiry is always stored in UTC ---------------------------
+
+
+def _confirmed_user():
+    user = User(
+        name="Buyer",
+        email="tz@example.com",
+        confirmed_at=datetime.now(timezone.utc),
+    )
+    user.set_password("correct horse battery staple")
+    db.session.add(user)
+    db.session.commit()
+    return user
+
+
+def test_coupon_expiry_in_other_time_zone_is_stored_as_utc(app):
+    """An expiry entered in Cairo time (UTC+2) must not gain two hours."""
+
+    cairo = timezone(timedelta(hours=2))
+    now = datetime.now(timezone.utc)
+    user = _confirmed_user()
+    coupon = _coupon("TZCAIRO", expires_at=(now + timedelta(hours=1)).astimezone(cairo))
+    db.session.add(coupon)
+    db.session.commit()
+    db.session.expire_all()
+
+    stored = db.session.get(Coupon, coupon.id).expires_at
+    stored = stored.replace(tzinfo=timezone.utc) if stored.tzinfo is None else stored
+    assert abs(stored - (now + timedelta(hours=1))) < timedelta(seconds=1)
+
+    before = validate_coupon(user.id, "TZCAIRO", Decimal("100.00"), now + timedelta(minutes=59))
+    after = validate_coupon(user.id, "TZCAIRO", Decimal("100.00"), now + timedelta(minutes=90))
+    assert before.valid is True
+    assert after.valid is False
+
+
+def test_naive_coupon_expiry_is_treated_as_utc(app):
+    naive = datetime(2030, 1, 1, 12, 0, 0)
+    coupon = _coupon("TZNAIVE", expires_at=naive)
+
+    assert coupon.expires_at == datetime(2030, 1, 1, 12, 0, 0, tzinfo=timezone.utc)
