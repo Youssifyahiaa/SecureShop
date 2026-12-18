@@ -1,6 +1,6 @@
 """Developer CLI commands.
 
-    flask --app app seed-dev     # demo accounts + demo products (development only)
+    flask --app app seed-dev     # demo accounts, products and coupons (development only)
 
 The command refuses to run unless SECURESHOP_ENV=development (or the app is in
 TESTING mode), so it can never plant known passwords in a real deployment.
@@ -17,6 +17,7 @@ from sqlalchemy import select
 from app.auth.forms import COMMON_PASSWORDS, MAX_PASSWORD_LENGTH, MIN_PASSWORD_LENGTH
 from app.extensions import db
 from app.models import CreditLedger, User
+from app.promotions.seed import seed_demo_coupons
 
 # Demo-only credentials. Published in the README on purpose: never reuse them anywhere.
 DEMO_CUSTOMER = {
@@ -95,6 +96,7 @@ def seed_dev_command():
     created = {spec["email"]: _ensure_account(spec) for spec in DEMO_ACCOUNTS}
     db.session.commit()
     products_added = _seed_products()
+    coupons_added = seed_demo_coupons()
 
     click.echo("SecureShop demo data")
     for spec in DEMO_ACCOUNTS:
@@ -104,6 +106,7 @@ def seed_dev_command():
         click.echo("  products: catalog seeder not available, skipped")
     else:
         click.echo(f"  products: {products_added} added")
+    click.echo(f"  coupons: {coupons_added} added (demo code WELCOME10: 10% off, max 10 uses)")
     click.echo(
         "WARNING: these are DEMO-ONLY accounts with published passwords. Never reuse these "
         "passwords and never run seed-dev against a production database."

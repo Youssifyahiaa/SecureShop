@@ -1710,3 +1710,180 @@ def test_newsletter_retries_failed_coupon_delivery(app):
         assert db.session.scalar(
             select(func.count()).select_from(NewsletterSubscriber)
         ) == 1
+
+
+# --- Phase 2: canonical coupon codes and recipient emails ---------------------
+
+
+def _coupon(code, **overrides):
+    data = coupon_data(code)
+    data.update(overrides)
+    return Coupon(**data)
+
+
+def test_coupon_code_stored_trimmed_and_uppercase(app):
+    db.session.add(_coupon("  welcome10 "))
+    db.session.commit()
+
+    assert db.session.scalar(select(Coupon.code)) == "WELCOME10"
+
+
+def test_codes_differing_only_by_case_are_duplicates(app):
+    db.session.add(_coupon("WELCOME10"))
+    db.session.commit()
+
+    db.session.add(_coupon("welcome10"))
+    with pytest.raises(IntegrityError):
+        db.session.commit()
+    db.session.rollback()
+
+    assert db.session.scalar(select(func.count(Coupon.id))) == 1
+
+
+def test_admin_style_lowercase_coupon_is_redeemable(app):
+    """A coupon created with a lowercase code must still validate."""
+
+    user = User(
+        name="Buyer",
+        email="buyer@example.com",
+        confirmed_at=datetime.now(timezone.utc),
+    )
+    user.set_password("correct horse battery staple")
+    db.session.add(user)
+    coupon = _coupon("spring5")
+    db.session.add(coupon)
+    db.session.commit()
+
+    result = validate_coupon(
+        user.id,
+        "Spring5",
+        Decimal("100.00"),
+        datetime.now(timezone.utc),
+    )
+
+    assert result.valid is True
+    assert result.coupon_id == coupon.id
+    assert result.discount == Decimal("10.00")
+
+
+def test_database_rejects_non_canonical_code_written_directly(app):
+    """The CHECK constraint holds even if the model validator is bypassed."""
+
+    db.session.add(_coupon("OK1"))
+    db.session.commit()
+
+    with pytest.raises(IntegrityError):
+        db.session.execute(
+            Coupon.__table__.update()
+            .where(Coupon.code == "OK1")
+            .values(code="ok1")
+        )
+        db.session.commit()
+    db.session.rollback()
+
+
+def test_assigned_email_stored_lowercase_and_blank_means_public(app):
+    personal = _coupon("P1", assigned_email="  Bob@Example.COM ")
+    public = _coupon("P2", assigned_email="   ")
+    db.session.add_all([personal, public])
+    db.session.commit()
+
+    assert personal.assigned_email == "bob@example.com"
+    assert public.assigned_email is None
+
+
+@pytest.mark.parametrize("amount", ["0", "0.00", "-1.00"])
+def test_fixed_coupon_must_be_worth_more_than_zero(app, amount):
+    db.session.add(_coupon("FREE", kind="fixed", amount=Decimal(amount)))
+
+    with pytest.raises(IntegrityError):
+        db.session.commit()
+    db.session.rollback()
+
+
+def test_fixed_coupon_with_positive_amount_is_allowed(app):
+    db.session.add(_coupon("FIVEOFF", kind="fixed", amount=Decimal("5.00")))
+    db.session.commit()
+
+    assert db.session.scalar(select(func.count(Coupon.id))) == 1
+
+
+# --- Phase 2: demo coupon seed -------------------------------------------------
+
+
+def test_seed_demo_coupons_creates_welcome10_once(app):
+    from app.promotions.seed import seed_demo_coupons
+
+    now = datetime.now(timezone.utc)
+
+    assert seed_demo_coupons(now) == 1
+    assert seed_demo_coupons(now) == 0
+
+    coupon = db.session.scalar(select(Coupon))
+    assert db.session.scalar(select(func.count(Coupon.id))) == 1
+    assert coupon.code == "WELCOME10"
+    assert coupon.kind == "percent"
+    assert coupon.amount == Decimal("10.00")
+    assert coupon.max_uses == 10
+    assert coupon.used_count == 0
+    assert coupon.active is True
+    assert coupon.assigned_email is None
+
+    expires_at = coupon.expires_at
+    if expires_at.tzinfo is None:
+        expires_at = expires_at.replace(tzinfo=timezone.utc)
+    assert expires_at - now == timedelta(days=30)
+
+
+def test_seed_does_not_touch_existing_welcome10(app):
+    from app.promotions.seed import seed_demo_coupons
+
+    db.session.add(_coupon("WELCOME10", max_uses=3, used_count=2))
+    db.session.commit()
+
+    assert seed_demo_coupons() == 0
+    coupon = db.session.scalar(select(Coupon))
+    assert (coupon.max_uses, coupon.used_count) == (3, 2)
+
+
+# --- Phase 2: coupon expiry is always stored in UTC ---------------------------
+
+
+def _confirmed_user():
+    user = User(
+        name="Buyer",
+        email="tz@example.com",
+        confirmed_at=datetime.now(timezone.utc),
+    )
+    user.set_password("correct horse battery staple")
+    db.session.add(user)
+    db.session.commit()
+    return user
+
+
+def test_coupon_expiry_in_other_time_zone_is_stored_as_utc(app):
+    """An expiry entered in Cairo time (UTC+2) must not gain two hours."""
+
+    cairo = timezone(timedelta(hours=2))
+    now = datetime.now(timezone.utc)
+    user = _confirmed_user()
+    coupon = _coupon("TZCAIRO", expires_at=(now + timedelta(hours=1)).astimezone(cairo))
+    db.session.add(coupon)
+    db.session.commit()
+    db.session.expire_all()
+
+    stored = db.session.get(Coupon, coupon.id).expires_at
+    stored = stored.replace(tzinfo=timezone.utc) if stored.tzinfo is None else stored
+    assert abs(stored - (now + timedelta(hours=1))) < timedelta(seconds=1)
+
+    before = validate_coupon(user.id, "TZCAIRO", Decimal("100.00"), now + timedelta(minutes=59))
+    after = validate_coupon(user.id, "TZCAIRO", Decimal("100.00"), now + timedelta(minutes=90))
+    assert before.valid is True
+    assert after.valid is False
+
+
+def test_naive_coupon_expiry_is_treated_as_utc(app):
+    naive = datetime(2030, 1, 1, 12, 0, 0)
+    coupon = _coupon("TZNAIVE", expires_at=naive)
+
+    assert coupon.expires_at == datetime(2030, 1, 1, 12, 0, 0, tzinfo=timezone.utc)

@@ -128,3 +128,24 @@ def test_demo_products_seeded_once(app):
 def test_placeholder_secret_key_is_refused():
     with pytest.raises(RuntimeError, match="placeholder"):
         create_app({**TEST_CONFIG, "SECRET_KEY": "replace-with-a-long-random-value"})
+
+
+def test_demo_coupon_seeded_once(app):
+    from app.models import Coupon
+
+    runner = app.test_cli_runner()
+    first = runner.invoke(args=["seed-dev"])
+    assert "coupons: 1 added" in first.output
+    second = runner.invoke(args=["seed-dev"])
+    assert "coupons: 0 added" in second.output
+
+    codes = db.session.execute(select(Coupon.code)).scalars().all()
+    assert codes == ["WELCOME10"]
+
+
+def test_seed_dev_refuses_coupons_outside_development(production_like_app):
+    from app.models import Coupon
+
+    result = production_like_app.test_cli_runner().invoke(args=["seed-dev"])
+    assert result.exit_code != 0
+    assert db.session.scalar(select(func.count(Coupon.id))) == 0

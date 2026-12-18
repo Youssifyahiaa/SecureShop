@@ -1,5 +1,6 @@
 """Single entry point checkout uses to validate coupons."""
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from decimal import Decimal
 
 
@@ -11,8 +12,14 @@ class CouponResult:
     coupon_id: int | None = None
 
 
-def validate_coupon(user_id, code, subtotal, now):
-    """Delegate coupon validation to the promotions service."""
+def validate_coupon(user_id, code, subtotal, now=None):
+    """Delegate coupon validation to the promotions service.
+
+    The promotions service only accepts a timezone-aware time, so a caller that
+    passes no time gets the current UTC time instead of a silent rejection.
+    """
+    if now is None:
+        now = datetime.now(timezone.utc)
     from app.promotions.service import validate_coupon as promotions_validate_coupon
 
     outcome = promotions_validate_coupon(user_id, code, subtotal, now)

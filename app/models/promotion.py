@@ -4,8 +4,11 @@
 Owner: Ali
 """
 
-from app.extensions import db
 from datetime import datetime, timezone
+
+from sqlalchemy.orm import validates
+
+from app.extensions import db
 
 
 
@@ -77,8 +80,19 @@ class Coupon(db.Model):
         ),
         db.CheckConstraint(
             "(kind = 'percent' AND amount > 0 AND amount <= 100) "
-            "OR (kind = 'fixed' AND amount >= 0)",
+            "OR (kind = 'fixed' AND amount > 0)",
             name="ck_coupons_amount",
+        ),
+        # Codes are stored in one canonical form (trimmed, uppercase) so
+        # "welcome10" and "WELCOME10" can never be two different coupons.
+        db.CheckConstraint(
+            "code = upper(trim(code))",
+            name="ck_coupons_code_normalized",
+        ),
+        db.CheckConstraint(
+            "assigned_email IS NULL "
+            "OR assigned_email = lower(trim(assigned_email))",
+            name="ck_coupons_assigned_email_normalized",
         ),
         db.CheckConstraint(
             "used_count >= 0",
@@ -97,6 +111,37 @@ class Coupon(db.Model):
             name="ck_coupons_usage_cap",
         ),
     )
+
+    @validates("code")
+    def _normalize_code(self, key, value):
+        """Store codes trimmed and uppercase, matching validate_coupon's lookup."""
+        if isinstance(value, str):
+            return value.strip().upper()
+        return value
+
+    @validates("expires_at")
+    def _expires_at_in_utc(self, key, value):
+        """Store expiry as a UTC instant.
+
+        SQLite keeps no time-zone offset, so a value entered in another zone
+        (for example Cairo, UTC+2) would otherwise be saved as if it were UTC.
+        Aware values are converted to UTC; naive values are treated as UTC,
+        the same convention the rest of the schema uses.
+        """
+        if isinstance(value, datetime):
+            if value.tzinfo is None or value.utcoffset() is None:
+                return value.replace(tzinfo=timezone.utc)
+            return value.astimezone(timezone.utc)
+        return value
+
+    @validates("assigned_email")
+    def _normalize_assigned_email(self, key, value):
+        """Store recipient emails trimmed and lowercase; blank means public."""
+        if isinstance(value, str):
+            value = value.strip().lower()
+            return value or None
+        return value
+
 
 class NewsletterSubscriber(db.Model):
     """A newsletter subscriber linked to an issued coupon."""
