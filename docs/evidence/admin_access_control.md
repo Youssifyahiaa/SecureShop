@@ -7,7 +7,7 @@
 - Feature: SecureShop Admin Panel
 - Endpoint: GET /admin/
 - Severity: High
-- Status: Defense tested; naive demonstration pending
+- Status: Defense and naive demonstration completed
 
 ## 2. Attack Scenario
 
