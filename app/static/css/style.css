@@ -762,3 +762,36 @@ input {
         font-size: 25px;
     }
 }
+
+/* Cart on small screens: stack each row as a card so Remove stays visible. */
+@media (max-width: 520px) {
+    .cart-table,
+    .cart-table tbody,
+    .cart-table tr,
+    .cart-table td {
+        display: block;
+        width: 100%;
+    }
+
+    .cart-table thead {
+        display: none;
+    }
+
+    .cart-table tr {
+        padding: 12px 0;
+        border-bottom: 1px solid var(--border);
+    }
+
+    .cart-table td {
+        padding: 6px 15px;
+        border-bottom: none;
+    }
+
+    .cart-table td[data-label]::before {
+        content: attr(data-label);
+        display: block;
+        color: var(--muted);
+        font-size: 13px;
+        margin-bottom: 2px;
+    }
+}
