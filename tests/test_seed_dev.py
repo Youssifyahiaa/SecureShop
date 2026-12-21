@@ -5,7 +5,7 @@ import pytest
 from sqlalchemy import func, select
 
 from app import create_app
-from app.cli import DEMO_ADMIN, DEMO_CUSTOMER
+from app.cli import DEMO_ACCOUNTS, DEMO_ADMIN, DEMO_CUSTOMER
 from app.config import TEST_CONFIG
 from app.extensions import db
 from app.models import CreditLedger, User
@@ -45,7 +45,7 @@ def test_runs_when_secureshop_env_is_development():
         try:
             result = app.test_cli_runner().invoke(args=["seed-dev"])
             assert result.exit_code == 0, result.output
-            assert len(_users()) == 2
+            assert len(_users()) == len(DEMO_ACCOUNTS) == 8
         finally:
             db.session.remove()
             db.drop_all()
@@ -108,9 +108,9 @@ def test_running_twice_creates_no_duplicates(app):
     assert "already exists" in second.output
 
     users = _users()
-    assert len(users) == 2
+    assert len(users) == 8  # demo customer, demo admin and six team accounts
     assert {u.email: u.password_hash for u in users} == first_hashes
-    assert db.session.scalar(select(func.count(CreditLedger.id))) == 1
+    assert db.session.scalar(select(func.count(CreditLedger.id))) == 7  # everyone but the admin
     assert _by_email(DEMO_CUSTOMER["email"]).credit_balance == Decimal("100.00")
 
 
@@ -149,3 +149,27 @@ def test_seed_dev_refuses_coupons_outside_development(production_like_app):
     result = production_like_app.test_cli_runner().invoke(args=["seed-dev"])
     assert result.exit_code != 0
     assert db.session.scalar(select(func.count(Coupon.id))) == 0
+
+
+@pytest.mark.parametrize("account", [DEMO_CUSTOMER, DEMO_ADMIN], ids=["customer", "admin"])
+def test_demo_emails_pass_the_forms_email_validator(app, account):
+    """The seeded demo emails must pass the same Email() validator the forms use.
+
+    email-validator rejects reserved domains such as .local, which once made the
+    demo customer unable to use the newsletter form.
+    """
+    from app.promotions.forms import NewsletterForm
+
+    with app.test_request_context():
+        form = NewsletterForm(meta={"csrf": False}, data={"email": account["email"]})
+        assert form.validate(), form.errors
+
+
+def test_old_local_demo_domain_is_rejected_by_the_validator(app):
+    """Guards the reason for the change: .local addresses fail validation."""
+    from app.promotions.forms import NewsletterForm
+
+    with app.test_request_context():
+        form = NewsletterForm(meta={"csrf": False}, data={"email": "customer@secureshop.local"})
+        assert not form.validate()
+        assert "email" in form.errors

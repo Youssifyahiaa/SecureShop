@@ -4,7 +4,10 @@
 Owner: Ali
 """
 
+import hashlib
+
 from flask import current_app, flash, redirect, render_template, request, url_for
+from limits import parse
 from sqlalchemy import select
 
 from app.auth.email import send_email
@@ -21,6 +24,26 @@ from .tokens import (
 )
 
 
+
+
+# At most one confirmation email per address in this window, whatever IP the
+# requests come from (finding PR-05: inbox flooding by rotating IP addresses).
+CONFIRMATION_EMAIL_LIMIT = parse("1 per 10 minutes")
+
+
+def _may_send_confirmation(email):
+    """Return True if a confirmation email may be sent to this address now.
+
+    The limiter key is a SHA-256 hash, so the limiter storage never holds the
+    email address itself. The caller shows the same message either way, so a
+    throttled request reveals nothing.
+    """
+    if not limiter.enabled:
+        return True
+    digest = hashlib.sha256(email.encode("utf-8")).hexdigest()
+    return limiter.limiter.hit(
+        CONFIRMATION_EMAIL_LIMIT, "newsletter-confirmation-email", digest
+    )
 
 
 @bp.route("/newsletter/subscribe", methods=["GET", "POST"])
@@ -47,7 +70,13 @@ def newsletter_subscribe():
             )
         )
 
-        if existing is None:
+        if existing is not None:
+            pass  # already subscribed: send nothing
+        elif not _may_send_confirmation(email):
+            current_app.logger.info(
+                "Newsletter confirmation email throttled for one address."
+            )
+        else:
             token = make_newsletter_confirm_token(email)
 
             confirmation_url = url_for(

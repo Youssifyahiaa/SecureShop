@@ -135,3 +135,15 @@ def test_money_filter_uses_decimal_two_places(app):
     assert f(Decimal("2.345")) == "2.35"
     assert f(None) == "0.00"
     assert f("abc") == "0.00"
+
+
+def test_detail_product_name_is_the_h1(app, client):
+    p = make_product(name="Nice Mug")
+    page = client.get(f"/products/{p.id}").get_data(as_text=True)
+    assert "<h1>Nice Mug</h1>" in page
+    assert "<h2>Nice Mug</h2>" not in page
+
+
+def test_navbar_has_newsletter_link(app, client):
+    page = client.get("/products").get_data(as_text=True)
+    assert 'href="/newsletter/subscribe"' in page

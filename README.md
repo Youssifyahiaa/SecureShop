@@ -86,14 +86,14 @@ Every variable the app reads:
 | Variable | Default in `.env.example` | Purpose |
 |---|---|---|
 | `SECRET_KEY` | placeholder (must replace) | Signs sessions, CSRF tokens and email links. Required. |
-| `SECURESHOP_ENV` | `development` | `development` unlocks `seed-dev`. Never set it in production. |
+| `SECURESHOP_ENV` | `development` | `development` unlocks `seed-dev`, `build-shared-db` and `use-shared-db`. Never set it in production. |
 | `DATABASE_URL` | `sqlite:///secureshop.db` | Database. A relative SQLite path is created in `instance/`. |
 | `SESSION_COOKIE_SECURE` | `false` | `true` = cookies only over HTTPS. Keep `false` on `http://127.0.0.1`. |
 | `SESSION_MINUTES` | `30` | Login session lifetime in minutes. |
 | `RATELIMIT_STORAGE_URI` | `memory://` | Where rate-limit counters are stored. |
 | `CONFIRM_TOKEN_MAX_AGE` | `86400` | Email-confirmation link lifetime (seconds). |
 | `RESET_TOKEN_MAX_AGE` | `1800` | Password-reset link lifetime (seconds). |
-| `MAIL_SERVER` | *(empty)* | SMTP host. Empty = development outbox (see section 11). |
+| `MAIL_SERVER` | *(empty)* | SMTP host. Empty = development outbox (see section 12). |
 | `MAIL_PORT` | `587` | SMTP port. |
 | `MAIL_USE_TLS` | `true` | Use STARTTLS with the SMTP server. |
 | `MAIL_USERNAME` | *(empty)* | SMTP login. |
@@ -117,11 +117,68 @@ Run it again after every `git pull` that brings in a new migration.
 flask --app app seed-dev
 ```
 
-This creates the two test accounts (section 10) and the demo products. It is safe to run more
+This creates the demo accounts (section 11), the six team accounts (section 8), the demo products
+and the `WELCOME10` coupon. It is safe to run more
 than once: it only adds what is missing. Without `SECURESHOP_ENV=development` it refuses and exits
 with an error.
 
-## 8. Run
+## 8. Shared demo database
+
+`database/secureshop_shared.db` is one demo database committed to the repo, so the whole team
+starts from identical data: the same accounts, products, stock and coupon, with the same ids.
+To start from it (and to reset to it at any time):
+
+```
+git pull
+flask --app app use-shared-db --yes
+flask --app app run
+```
+
+`use-shared-db` copies the shared file over your local `instance/secureshop.db` and then runs the
+migrations on the copy, so you are current even if the shared file is older than the migrations
+you pulled. Without `--yes` it refuses to overwrite an existing local database. Like `seed-dev`,
+it only runs with `SECURESHOP_ENV=development`.
+
+The app always runs on `instance/secureshop.db` (ignored by Git). Your purchases and test activity
+never change the tracked file, and `git pull` never conflicts on it.
+
+### Team accounts
+
+All six are confirmed customers with 1000.00 store credit (one `seed` ledger entry each), on top of
+the demo customer and admin in section 11.
+
+| Member | Email | Password |
+|---|---|---|
+| Youssef | `youssef@example.com` | `Team-Demo-Pass-2026!` |
+| Mark | `mark@example.com` | `Team-Demo-Pass-2026!` |
+| Askar | `askar@example.com` | `Team-Demo-Pass-2026!` |
+| Sandy | `sandy@example.com` | `Team-Demo-Pass-2026!` |
+| Ali | `ali@example.com` | `Team-Demo-Pass-2026!` |
+| Saif | `saif@example.com` | `Team-Demo-Pass-2026!` |
+
+### Who bought what
+
+The `purchases` view joins `order_items` and `orders`, so every purchase reads as "user X bought
+product Y". It stores no data of its own. The shared file has no orders, so it starts empty.
+
+```
+sqlite3 instance/secureshop.db "SELECT * FROM purchases;"
+-- order_item_id | user_id | product_id | quantity | unit_price_snapshot | order_id | purchased_at
+```
+
+### Rules
+
+- **Only Youssef (DB owner) rebuilds and commits the shared DB**, with
+  `flask --app app build-shared-db`. It deletes the file and rebuilds it from scratch: every
+  migration, then the `seed-dev` data. It never copies a local database, so no audit logs, request
+  counters, orders or test activity can end up in Git. Commit the file straight after building it.
+- **Never commit a database you have used.** If `git status` shows
+  `database/secureshop_shared.db` as modified, run `git restore database/secureshop_shared.db`.
+- **Demo data only.** No real names, emails, passwords or payment details, ever. Every password in
+  it is published in this README.
+- Need different demo data? Ask the DB owner to change `seed-dev` and rebuild.
+
+## 9. Run
 
 ```
 flask --app app run --debug
@@ -129,7 +186,7 @@ flask --app app run --debug
 
 Open http://127.0.0.1:5000. Stop the server with Ctrl+C. `--debug` is for your own machine only.
 
-## 9. Test
+## 10. Test
 
 ```
 python -m pytest -q
@@ -139,33 +196,33 @@ Tests build their own in-memory SQLite database, create the tables before each t
 after it. They never read or change `instance/secureshop.db`, and you do not need to run
 `db upgrade` or `seed-dev` first.
 
-## 10. Test accounts
+## 11. Test accounts
 
 After `flask --app app seed-dev`:
 
 | Role | Email | Password | Store credit |
 |---|---|---|---|
-| Customer | `customer@secureshop.local` | `Customer-Demo-Pass-2026!` | 100.00 (one `seed` ledger entry) |
-| Admin | `admin@secureshop.local` | `Admin-Demo-Pass-2026!` | 0.00 |
+| Customer | `customer@example.com` | `Customer-Demo-Pass-2026!` | 100.00 (one `seed` ledger entry) |
+| Admin | `admin@example.com` | `Admin-Demo-Pass-2026!` | 0.00 |
 
 Both accounts are already confirmed, so you can log in at http://127.0.0.1:5000/login straight
-away.
+away. The six team accounts are listed in section 8.
 
 > **Warning:** these are demo-only accounts and their passwords are public in this file. Never
 > reuse these passwords anywhere, and never run `seed-dev` against a production database.
 
-## 11. Development email
+## 12. Development email
 
 While `MAIL_SERVER` is empty, no email is ever sent. Confirmation and password-reset emails are
 saved as one `.txt` file per message in `instance/dev_mail/`. Open the newest file to get the link.
 The server log only records that a message was saved, with a masked address. It never records the
 body, link or token. In tests, messages are kept in memory instead.
 
-## 12. Project structure
+## 13. Project structure
 
 | Path | What it is | Owner |
 |---|---|---|
-| `app/__init__.py`, `app/config.py`, `app/extensions.py`, `app/cli.py` | App factory, settings, shared extensions, `seed-dev` | Youssef |
+| `app/__init__.py`, `app/config.py`, `app/extensions.py`, `app/cli.py` | App factory, settings, shared extensions, `seed-dev`, `build-shared-db`, `use-shared-db` | Youssef |
 | `app/auth/` | Register, confirm, login, logout, password reset | Youssef |
 | `app/main/`, `app/errors.py`, `app/templates/base.html` | Home page, safe error pages, shared layout | Youssef |
 | `app/models/user.py`, `app/models/order.py` | Users, orders, order items, credit ledger | Youssef |
@@ -175,6 +232,7 @@ body, link or token. In tests, messages are kept in memory instead.
 | `app/account/`, `app/admin/` | Account and admin pages (in progress) | Sandy |
 | `app/checkout/` | Checkout and payment (in progress) | Askar |
 | `migrations/` | Alembic migrations (one file per schema change) | Whoever changes the schema |
+| `database/secureshop_shared.db` | Shared demo database (section 8); rebuilt only by the DB owner | Youssef |
 | `tests/` | pytest suite (`conftest.py` holds the shared fixtures) | Everyone |
 | `docs/` | Architecture overview and feature contracts | Everyone |
 
@@ -186,7 +244,7 @@ from app import create_app
 from app.extensions import db, login_manager, csrf, limiter, migrate
 ```
 
-## 13. Branches, pull requests and migrations
+## 14. Branches, pull requests and migrations
 
 - Never commit to `main` directly. Start every task from an up-to-date `main`:
 
@@ -214,7 +272,7 @@ from app.extensions import db, login_manager, csrf, limiter, migrate
   - Never edit or delete someone else's migration, or any migration already merged into `main`.
     To change the schema further, add a new migration.
 
-## 14. Troubleshooting
+## 15. Troubleshooting
 
 **`RuntimeError: SECRET_KEY is not set`.** There is no `.env` in the project root, or it has no
 `SECRET_KEY` line. Do step 5. Run `flask` from the project root, where `.env` is.
@@ -244,13 +302,21 @@ flask --app app db upgrade
 flask --app app seed-dev
 ```
 
-This deletes every account, order and coupon you created locally and recreates the two demo
-accounts (section 10).
+This deletes every account, order and coupon you created locally and recreates the demo
+accounts (section 11). `flask --app app use-shared-db --yes` does the same in one step, from the
+shared demo database (section 8).
 
 **`Multiple head revisions are present`.** Two branches each added a migration on top of the same
 parent. Run `flask --app app db heads` to see both. If one of them is your unmerged migration,
 change its `down_revision` to the other head's revision ID, then run `flask --app app db upgrade`
 again. Never edit a migration that is already on `main` or belongs to someone else.
+
+**Demo login fails, or the newsletter form rejects the demo email.** The demo accounts used to
+be `customer@secureshop.local` and `admin@secureshop.local`. Email validation rejects `.local`
+(a reserved domain), so they are now `customer@example.com` and `admin@example.com` (section 11).
+If your local database still has the old accounts, either delete `instance/secureshop.db` and run
+`flask --app app db upgrade` and `flask --app app seed-dev` again (see above), or just run
+`flask --app app seed-dev`: it creates the new accounts, and the old ones are harmless.
 
 **`seed-dev only runs in development`.** Add `SECURESHOP_ENV=development` to your `.env`.
 
