@@ -160,7 +160,7 @@ the automated testing environment.
   still require review.
 - Audit-log access controls do not by themselves prove
   that database administrators cannot alter records.
-- Login baseline and request-burst integration are pending.
+- Login baseline and request-burst integration verified on commit 43595d2.
 
 ## 9. Conclusion
 
