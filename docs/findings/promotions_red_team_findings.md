@@ -13,9 +13,10 @@
 | PR-02 | Fixed coupon worth 0.00 accepted and uses up a redemption | Low | Ali | Fixed (PR #19), retested |
 | PR-03 | Coupon gateway rejects every valid coupon when no time is passed | Low | Askar / Ali | Fixed (PR #19), retested |
 | PR-04 | Fresh database cannot be migrated (`table coupons already exists`) | High (availability) | Youssef | Fixed (PR #20), retested |
-| PR-05 | Newsletter confirmation emails limited per IP only | Low | Ali | Fix in review (PR: limit newsletter confirmation emails per address) |
-| PR-06 | Newsletter page missing from the site navigation | Info (usability) | Mark | Reported |
+| PR-05 | Newsletter confirmation emails limited per IP only | Low | Ali | Fixed (PR #24), retested |
+| PR-06 | Newsletter page missing from the site navigation | Info (usability) | Mark | Fix in review (PR #29) |
 | PR-07 | Coupon expiry entered in a non-UTC time zone is stored without its offset | Low | Ali | Fixed (PR #19), retested |
+| PR-08 | Demo accounts use a `.local` address the newsletter form rejects | Medium (demo/usability) | Youssef | Fixed (PR #25), retested |
 
 ---
 
@@ -110,14 +111,15 @@
   different IPs deliver exactly one email; case variants count as one address;
   other addresses and the IP limit (429 on the 4th request) are unaffected.
   Three of these tests fail without the fix.
-- **Status:** fix in review.
+- **Status:** fixed in PR #24. Browser re-test: ST-04 and ST-14 in
+  `docs/self_test_ali.md`.
 
 ## PR-06: Newsletter missing from navigation
 
 - **Where:** `app/templates/base.html`
 - **Impact:** usability (F8): customers cannot find the newsletter signup that
   issues coupons.
-- **Status:** reported to Mark (navigation owner).
+- **Status:** reported to Mark (navigation owner); fix in his PR #29, awaiting review.
 
 ## PR-07: Coupon expiry stored without its time-zone offset
 
@@ -138,6 +140,27 @@
   naive values as UTC before saving.
 - **Retest:** `test_coupon_expiry_in_other_time_zone_is_stored_as_utc`,
   `test_naive_coupon_expiry_is_treated_as_utc`.
+
+## PR-08: Demo accounts cannot use the newsletter
+
+- **Where:** demo accounts created by `seed-dev` (`app/cli.py`) together with the
+  `Email()` validator on the newsletter and registration forms
+- **Found:** browser self-test ST-01, 18 Dec 2026
+- **Steps:** on `/newsletter/subscribe`, enter the demo customer's address
+  `customer@secureshop.local`.
+- **Expected:** confirmation email sent.
+- **Actual:** "Invalid email address." The email-validator library rejects
+  `.local` as a special-use domain name, so the demo customer could never
+  receive a newsletter coupon. Login was unaffected (the login form does not
+  use `Email()`).
+- **Impact:** the full newsletter → personal coupon → checkout flow (F4) could
+  not be shown with the demo account; the self-test had to use another address
+  and the public `WELCOME10` coupon instead.
+- **Severity reasoning:** Medium for the demo and usability; no security impact.
+- **Fix:** demo accounts changed to `customer@example.com` and
+  `admin@example.com` (PR #25, Youssef).
+- **Retest:** ST-15 in `docs/self_test_ali.md`: the demo customer subscribed,
+  received a personal `NL-` coupon and used it at checkout.
 
 ---
 

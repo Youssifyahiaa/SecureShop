@@ -3,6 +3,7 @@
 ## 1. Test Information
 
 - Security topic: XSS / unsafe output (OWASP A05), template escaping
+- Coverage matrix: **C06** Cross-site scripting (evidence ID A-SEC-02)
 - Responsible member: Ali
 - Features: Newsletter signup form, coupon messages, checkout page
 - Entry points: `email` on `/newsletter/subscribe`, `coupon_code` on
@@ -69,9 +70,10 @@ Observed result: PASS.
 
 - Test output: `docs/evidence/promotion_security_tests.txt`
 - Naive versus secure output: `docs/evidence/promotion_naive_comparison.txt`
-- Browser screenshot to add during the self-test: submit `<b>test</b>@example.com`
-  on the newsletter page with the developer console open; the text must appear
-  literally and the page structure must not change.
+- Browser self-test: `docs/self_test_ali.md` ST-06. The HTTP 400 response to
+  `<b>test</b>@example.com` contains `value="&lt;b&gt;test&lt;/b&gt;@example.com"`
+  (`ST-06a-xss-newsletter-source.png`), and `<script>alert(1)</script>` as a coupon
+  produced no alert (`ST-06b-xss-coupon.png`).
 
 ## 8. Conclusion
 

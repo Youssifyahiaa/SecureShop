@@ -3,6 +3,7 @@
 ## 1. Test Information
 
 - Security topic: Injection (OWASP A05), untrusted input, SQL and command injection
+- Coverage matrix: **C05** SQL injection and other injection (evidence ID A-SEC-01)
 - Responsible member: Ali
 - Features: Coupons at checkout (F4/F5), Newsletter signup (F4)
 - Entry points: `POST /checkout/apply-coupon` (`coupon_code`),
@@ -74,6 +75,8 @@ Observed result: PASS (see the test output file below).
 
 - Test output: `docs/evidence/promotion_security_tests.txt`
 - Naive versus secure output: `docs/evidence/promotion_naive_comparison.txt`
+- Browser and Burp self-test: `docs/self_test_ali.md` ST-07 (injection strings) and
+  ST-11 (5,000-character code), screenshots in `docs/evidence/screenshots/`
 
 ## 8. Conclusion
 

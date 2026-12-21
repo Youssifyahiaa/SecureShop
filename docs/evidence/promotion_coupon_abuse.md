@@ -5,6 +5,8 @@
 - Security topics: Business-logic abuse and insecure design (OWASP A06),
   software and data integrity (OWASP A08), replay, race conditions,
   information disclosure through error messages, exceptional conditions (OWASP A10)
+- Coverage matrix: **C04** insecure design, **C07** access control (another user's
+  coupon), **C17** request limits, per row SR-12 Business logic integrity (evidence ID A-SEC-03)
 - Responsible member: Ali (promotions); checkout route owned by Askar
 - Features: Coupons and newsletter (F4), Checkout and orders (F5)
 - Entry points: `POST /checkout/apply-coupon`, `POST /checkout` (hidden fields
@@ -113,9 +115,16 @@ Observed result: PASS.
 
 - Test output: `docs/evidence/promotion_security_tests.txt`
 - Naive versus secure output: `docs/evidence/promotion_naive_comparison.txt`
-- To add during the browser self-test: Burp captures of the original and
-  modified payment request (scenarios 1, 3 and 4) and the `coupon_redemptions`
-  row count before and after.
+- Browser and Burp self-test (`docs/self_test_ali.md`, screenshots in
+  `docs/evidence/screenshots/`):
+  - Scenario 1, forged fields: ST-08. `discount=88.99&total=0.01` added in Burp;
+    order saved at 80.10.
+  - Scenarios 2 and 3, late coupon / tampered quote: ST-10. Both refused; 0 orders,
+    credit unchanged.
+  - Scenario 4, replay: ST-09. Repeater replay got 302 back to checkout; still one order.
+  - Scenario 5, reuse: ST-03. Scenario 9, other recipient: ST-05.
+  - Newsletter abuse and limits: ST-04, ST-12 (CSRF removed: 400), ST-13 and ST-14
+    (HTTP 429).
 
 ## 8. Conclusion
 
