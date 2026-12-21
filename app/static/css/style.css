@@ -312,6 +312,7 @@ input {
     margin-bottom: 30px;
 }
 
+.section-heading h1,
 .section-heading h2 {
     margin-bottom: 5px;
     color: var(--primary-dark);
