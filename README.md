@@ -86,10 +86,10 @@ Every variable the app reads:
 | Variable | Default in `.env.example` | Purpose |
 |---|---|---|
 | `SECRET_KEY` | placeholder (must replace) | Signs sessions, CSRF tokens and email links. Required. |
-| `SECURESHOP_ENV` | `development` | `development` unlocks `seed-dev`, `build-shared-db` and `use-shared-db`. Never set it in production. |
+| `SECURESHOP_ENV` | `development` | `development` unlocks `seed-dev`, `build-shared-db` and `use-shared-db`, and (with `test`) the development email outbox. Never set it in production. |
 | `DATABASE_URL` | `sqlite:///secureshop.db` | Database. A relative SQLite path is created in `instance/`. |
 | `SESSION_COOKIE_SECURE` | `false` | `true` = cookies only over HTTPS. Keep `false` on `http://127.0.0.1`. |
-| `SESSION_MINUTES` | `30` | Login session lifetime in minutes. |
+| `SESSION_MINUTES` | `30` | Idle timeout in minutes (`PERMANENT_SESSION_LIFETIME`). Each request restarts it; after that much inactivity the session is rejected and you must log in again. |
 | `RATELIMIT_STORAGE_URI` | `memory://` | Where rate-limit counters are stored. |
 | `CONFIRM_TOKEN_MAX_AGE` | `86400` | Email-confirmation link lifetime (seconds). |
 | `RESET_TOKEN_MAX_AGE` | `1800` | Password-reset link lifetime (seconds). |
@@ -217,6 +217,13 @@ While `MAIL_SERVER` is empty, no email is ever sent. Confirmation and password-r
 saved as one `.txt` file per message in `instance/dev_mail/`. Open the newest file to get the link.
 The server log only records that a message was saved, with a masked address. It never records the
 body, link or token. In tests, messages are kept in memory instead.
+
+The outbox is only used when `SECURESHOP_ENV` is `development` or `test` (or under pytest). In any
+other environment with an empty `MAIL_SERVER`, emails are **not** written to disk: the server logs an
+error with the masked recipient and the user still sees the usual generic message.
+
+Retention: `instance/dev_mail/` is ignored by Git, holds demo emails only, and can be deleted at
+any time (the app recreates it when needed). Do not share its files: they contain live links.
 
 ## 13. Project structure
 
@@ -348,3 +355,6 @@ If your local database still has the old accounts, either delete `instance/secur
 
 ### Security Evidence
 - [Security Evidence Directory](docs/evidence/)
+
+### Blue Team Remediation
+- [Remediation log (Red Team findings → fix, PR, test, how to verify)](docs/remediation_log.md)
