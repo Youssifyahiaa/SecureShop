@@ -14,9 +14,10 @@
 | PR-03 | Coupon gateway rejects every valid coupon when no time is passed | Low | Askar / Ali | Fixed (PR #19), retested |
 | PR-04 | Fresh database cannot be migrated (`table coupons already exists`) | High (availability) | Youssef | Fixed (PR #20), retested |
 | PR-05 | Newsletter confirmation emails limited per IP only | Low | Ali | Fixed (PR #24), retested |
-| PR-06 | Newsletter page missing from the site navigation | Info (usability) | Mark | Fix in review (PR #29) |
+| PR-06 | Newsletter page missing from the site navigation | Info (usability) | Mark | Fixed (PR #29), retested |
 | PR-07 | Coupon expiry entered in a non-UTC time zone is stored without its offset | Low | Ali | Fixed (PR #19), retested |
 | PR-08 | Demo accounts use a `.local` address the newsletter form rejects | Medium (demo/usability) | Youssef | Fixed (PR #25), retested |
+| PR-09 | Admin coupon management not implemented on the target | Info (missing feature) | Askar | Open, untested (FT-19) |
 
 ---
 
@@ -119,7 +120,8 @@
 - **Where:** `app/templates/base.html`
 - **Impact:** usability (F8): customers cannot find the newsletter signup that
   issues coupons.
-- **Status:** reported to Mark (navigation owner); fix in his PR #29, awaiting review.
+- **Status:** fixed by Mark in PR #29. Retest on the frozen target `0a3a28a`: FT-06 in
+  `docs/self_test_ali.md` (Newsletter link in the top menu opens the subscribe page).
 
 ## PR-07: Coupon expiry stored without its time-zone offset
 
@@ -161,6 +163,30 @@
   `admin@example.com` (PR #25, Youssef).
 - **Retest:** ST-15 in `docs/self_test_ali.md`: the demo customer subscribed,
   received a personal `NL-` coupon and used it at checkout.
+
+## PR-09: Admin coupon management not implemented
+
+- **Where:** `/admin/` dashboard, "Coupon Management" card; `app/admin/routes.py`
+- **Observed on the frozen target `0a3a28a`:** the card shows "Integration pending" and
+  there are no admin routes to create, edit, activate or deactivate coupons (FT-19).
+- **Impact:** coupons can only be created by code or seed data. The planned admin
+  controls (authorization, CSRF, `max_uses` not below `used_count`, code normalization)
+  could not be tested.
+- **Severity reasoning:** Info. Not a vulnerability; a missing feature. The database
+  constraints and model normalization added in #19 already protect against invalid
+  coupon data, whatever creates it.
+- **Status:** open; reported to Askar (owner). Untested.
+
+---
+
+## Frozen target retest (`0a3a28a`, 21 Dec 2026)
+
+All promotion attacks were repeated on the Red Team target commit and stayed blocked:
+forged discount fields, replayed payment, late coupon, tampered quote, coupon guessing
+(429), newsletter flood (429), two payments sent in parallel (exactly one order),
+failed payment not consuming the coupon, and a reused confirmation link (no second
+coupon). Details, screenshots and raw Burp captures: `docs/self_test_ali.md` Part C,
+`docs/evidence/screenshots/FT-*.png`, `docs/evidence/burp/FT-*.xml`.
 
 ---
 

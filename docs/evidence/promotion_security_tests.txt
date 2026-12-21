@@ -1,4 +1,4 @@
-﻿Target commit: 00e968b
+﻿Target commit: 0a3a28a
 ============================= test session starts =============================
 platform win32 -- Python 3.13.5, pytest-9.2.0, pluggy-1.7.0 -- E:\University & Other\Year 4\Semester 1\Software Security\Project\SecureShop\.venv\Scripts\python.exe
 cachedir: .pytest_cache
@@ -76,4 +76,4 @@ tests/test_security_promotions.py::test_newsletter_does_not_reveal_whether_email
 tests/test_security_promotions.py::test_confirmation_token_cannot_be_retargeted_to_another_email PASSED [ 98%]
 tests/test_security_promotions.py::test_newsletter_coupon_codes_are_unguessable PASSED [100%]
 
-============================= 69 passed in 8.37s ==============================
+============================= 69 passed in 9.61s ==============================

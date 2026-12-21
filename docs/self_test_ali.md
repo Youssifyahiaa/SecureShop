@@ -242,3 +242,140 @@ re-runs the intended end-to-end flow with the demo customer's own coupon.
 Not covered by hand (automated only): two sessions racing for the last use of a
 coupon (`test_concurrent_redemption_global_limit` in `tests/test_promotions.py`)
 and failed payment not consuming a coupon (`test_failed_payment_does_not_consume_coupon`).
+
+---
+
+## Part C: Frozen target retest (`0a3a28a`)
+
+**Result on the frozen target: 10 of 10 tests passed; FT-19 not applicable (admin coupon management not implemented). No vulnerabilities found.**
+
+Red Team assessment target posted by Youssef on 21 Dec 2026:
+`0a3a28a2304f53b62166bd4d4ff36428c52111f7`. Setup: `git checkout 0a3a28a`,
+`flask --app app db upgrade`, `flask --app app use-shared-db --yes`, `flask --app app run`.
+509 tests pass on this commit; evidence outputs regenerated
+(`docs/evidence/promotion_security_tests.txt`: 69 passed,
+`docs/evidence/promotion_naive_comparison.txt`: 5 passed, both stamped `0a3a28a`).
+
+Promotion and checkout code is unchanged since `43595d2` (ST-11 to ST-15). The
+retests below confirm the key attacks on the exact target, and ST-16 to ST-18 move
+three scenarios from "automated only" to tested by hand.
+
+- **Accounts:** `ali@example.com` / `Team-Demo-Pass-2026!` (1000.00 credit) unless a
+  test says otherwise; `customer@example.com` / `Customer-Demo-Pass-2026!` (100.00).
+- **Reset** between tests if needed: stop the app, `flask --app app use-shared-db --yes`, run again.
+- **Raw captures:** for every Burp test, right-click the request in Repeater or
+  Proxy → HTTP history → **Save item**, and save it to `docs\evidence\burp\` with the
+  test ID as the name (for example `FT-08.xml`). The file holds the exact request and
+  response. Cookies in it belong to demo accounts on a throwaway local database.
+- **Screenshots:** `docs\evidence\screenshots\` with the `FT-` names below.
+
+### FT-06 Newsletter link in the navigation (retest of PR-06)
+
+1. Open `http://127.0.0.1:5000/` and click **Newsletter** in the top menu.
+
+- **Expected:** the link exists and opens `/newsletter/subscribe`.
+- **Screenshot:** `FT-06-navbar-newsletter.png`
+
+### FT-08 Forged discount fields (retest of ST-08)
+
+As `ali@example.com`: add the Hardcover Notebook, Checkout, apply `WELCOME10`. Intercept
+**on**, click Pay, add `&discount=88.99&total=0.01&subtotal=0.01&price=0.01` to the body,
+**Send to Repeater** (for FT-09), Forward, Intercept **off**. Open `/account/`.
+
+- **Expected:** order total 80.10; credit 919.90.
+- **Screenshots/captures:** `FT-08a-forged-request.png`, `FT-08b-account.png`, `burp\FT-08.xml`
+
+### FT-09 Replayed payment (retest of ST-09)
+
+In Repeater, send the FT-08 request again. Reload `/account/`.
+
+- **Expected:** 302 back to `/checkout`; still one order; credit still 919.90.
+- **Screenshots/captures:** `FT-09a-replay.png`, `FT-09b-account.png`, `burp\FT-09.xml`
+
+### FT-10 Coupon added late / tampered quote (retest of ST-10)
+
+As `ali@example.com`: Notebook in cart, Checkout **without** a coupon. (a) Intercept the
+Pay request, change `coupon_code=` to `coupon_code=WELCOME10`, Forward. (b) Reload
+Checkout, intercept Pay, change one character in the middle of `checkout_quote`, Forward.
+
+- **Expected:** both "Please review checkout and try again."; no new order.
+- **Screenshots/captures:** `FT-10a-late-coupon.png`, `FT-10b-tampered-quote.png`, `burp\FT-10a.xml`, `burp\FT-10b.xml`
+
+### FT-13 / FT-14 Rate limits (retest of ST-13, ST-14)
+
+Repeat ST-13 (apply-coupon sent 11 times in a minute) and ST-14 (4 newsletter signups in
+a minute from Repeater).
+
+- **Expected:** HTTP 429 on the 11th coupon attempt and on the 4th signup.
+- **Screenshots/captures:** `FT-13-coupon-429.png`, `FT-14-newsletter-429.png`, `burp\FT-13.xml`, `burp\FT-14.xml`
+
+### FT-17 Failed payment does not consume the coupon (Reset first)
+
+Uses two separate browsers, so the same customer has two separate sessions.
+
+1. **Burp browser:** log in as `customer@example.com`, add the Notebook, Checkout, apply
+   `WELCOME10` (Total 80.10). Do not pay yet.
+2. **Normal Chrome (or Edge):** log in as `customer@example.com`, add the Notebook,
+   Checkout **without** a coupon, Pay (89.00). Credit is now 11.00.
+3. **Burp browser:** click **Pay** on the 80.10 quote.
+4. **Burp browser:** apply `WELCOME10` again.
+
+- **Expected:** step 3 refused (not enough credit), no second order; step 4 still shows
+  Discount 8.90, so the failed payment did not use up the coupon. `/account/` shows one
+  order (89.00) and credit 11.00.
+- **Screenshots:** `FT-17a-payment-refused.png`, `FT-17b-coupon-still-valid.png`, `FT-17c-account.png`
+
+### FT-15 / FT-18 Demo customer's own coupon; confirmation link reused (Reset first)
+
+1. Repeat ST-15 as `customer@example.com`: subscribe, confirm, take the `NL-` code from
+   `instance\dev_mail\`, apply it, Pay. Keep the confirmation link.
+2. **FT-18:** note the number of files in `instance\dev_mail\`, open the **same**
+   confirmation link again and click confirm.
+
+- **Expected:** step 1 as ST-15 (Discount 8.90, Total 80.10, order placed). Step 2: the
+  same generic message, **no new email** (no second coupon).
+- **Screenshots:** `FT-15-coupon-applied.png`, `FT-18-link-reused.png`
+
+### FT-16 Two payments sent at the same moment (Reset first)
+
+`WELCOME10` allows one use per customer. Two payments carrying it are sent in parallel.
+
+1. As `ali@example.com`: Notebook in cart, Checkout, apply `WELCOME10`.
+2. Intercept **on**, click Pay, **Send to Repeater**, then **Drop**. Intercept **off**.
+3. Reload the Checkout page (new quote and idempotency key; the coupon stays applied).
+   Intercept **on**, click Pay, **Send to Repeater**, **Drop**, Intercept **off**.
+4. In Repeater, right-click the first tab → **Add tab to group** → **Create tab group**
+   (name it `race`, tick both tabs). Select the group, then use the arrow next to **Send**
+   → **Send group in parallel**.
+5. Open `/account/`.
+
+- **Expected:** both responses are 302 to `/checkout` (success and refusal look the same
+  here), but the account shows **exactly one** order of 80.10 and credit 919.90. Applying
+  `WELCOME10` again is refused.
+- **Screenshots/captures:** `FT-16a-parallel-send.png`, `FT-16b-account-one-order.png`, `burp\FT-16-1.xml`, `burp\FT-16-2.xml`
+
+### FT-19 Admin coupon management
+
+1. Log in as `admin@example.com` / `Admin-Demo-Pass-2026!`, open `/admin/`.
+
+- **Observed on the target:** the "Coupon Management" card says "Integration pending";
+  there are no admin coupon routes. Admin creation and editing of coupons is **not
+  implemented**, so it cannot be tested (owner: Askar). Recorded as untested / not
+  applicable, not as a vulnerability.
+- **Screenshot:** `FT-19-admin-coupon-pending.png`
+
+### Frozen target results
+
+| ID | Test | Expected | Actual | Pass/Fail | Evidence |
+|---|---|---|---|---|---|
+| FT-06 | Newsletter link in navigation (PR-06) | Link opens subscribe page | "Newsletter" shown in the top menu; opens /newsletter/subscribe. PR-06 fixed (#29). | Pass | FT-06 |
+| FT-08 | Forged discount fields | Total 80.10 | ali@example.com, WELCOME10, `&discount=88.99&total=0.01&subtotal=0.01&price=0.01` added in Burp: order #1 saved at 80.10, store credit 919.90. Raw capture re-taken after a Reset (20:19) because the first save was the wrong item; same result. | Pass | FT-08a, FT-08b, burp/FT-08.xml |
+| FT-09 | Replayed payment | One order only | Same forged POST /checkout re-sent from Repeater: `302 FOUND` → /checkout; still one order (#1, 80.10), credit 919.90. | Pass | FT-09a, FT-09b, burp/FT-09.xml |
+| FT-10 | Late coupon / tampered quote | No order | (a) `coupon_code=WELCOME10` added to a quote made without a coupon; (b) one character of `checkout_quote` changed. Both `302` → /checkout and refused: account still 1 order (80.10), credit 919.90. Raw captures: `burp/FT-10b.xml` = (a) late coupon, `burp/FT-10a.xml` = (b) tampered quote. | Pass | FT-10a, FT-10b, FT-10c, burp/FT-10a.xml, burp/FT-10b.xml |
+| FT-13 | Coupon guessing | 429 on 11th | POST /checkout/apply-coupon `coupon_code=GUESS1` re-sent from Repeater: `HTTP/1.1 429 TOO MANY REQUESTS` once the 10-per-minute limit was reached. | Pass | FT-13, burp/FT-13.xml |
+| FT-14 | Newsletter flood | 429 on 4th | Four signups in a minute from one IP (a1–a4@example.com): the 4th (`email=a4%40example.com`) got `HTTP/1.1 429 TOO MANY REQUESTS`. | Pass | FT-14, burp/FT-14.xml |
+| FT-15 | Demo customer's own coupon | Discount 8.90, order placed | customer@example.com subscribed via the navbar Newsletter link, confirmed, received NL-04B89BAD…; applied: Discount 8.90, "Coupon applied.", Total 80.10; paid (POST /checkout 20:34:10). | Pass | FT-15 |
+| FT-16 | Two payments in parallel | Exactly one order | ali@example.com, two separate POST /checkout requests (different quotes and idempotency keys `IW5UoJ…`, `-MUY5l…`, both `coupon_code=WELCOME10`) sent with Burp Repeater "Send group (parallel)": both answered at 20:44:38 with `302` → /checkout. Account: exactly one order (80.10), credit 919.90; WELCOME10 (1 use per customer) used once. | Pass | FT-16a, FT-16b, burp/FT-16-1.xml, burp/FT-16-2.xml |
+| FT-17 | Failed payment keeps coupon | Refused; coupon still valid | customer@example.com in two browsers. Browser 2 paid 89.00 without a coupon (credit → 11.00). Browser 1 then paid its WELCOME10 quote (80.10): "Your cart or balance changed. Review checkout and try again.", no order. Re-applying WELCOME10 still accepted (Discount 8.90). Account: 1 order (89.00), credit 11.00. | Pass | FT-17a–c |
+| FT-18 | Confirmation link reused | No second coupon | Same confirmation link opened and confirmed again (20:35:20): generic "Your newsletter confirmation has been processed. Please check your email."; instance\dev_mail stayed at 16 files (no second coupon email). | Pass | FT-18 |
+| FT-19 | Admin coupon management | Not implemented (untested) | As admin@example.com, /admin/: "Coupon Management" card shows "Integration pending"; no admin coupon routes on the target. Cannot be tested (owner: Askar). Not a vulnerability. | N/A | FT-19 |

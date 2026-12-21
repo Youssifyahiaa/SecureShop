@@ -1,296 +1,168 @@
-# SecureShop — Promotion Data Contract
+# SecureShop — Promotion Service Contract
 
-- **Owner:** Ali
-- **Branch:** `feature/ali-promotions`
-- **Date:** 2026-11-18
-**Status:** Draft — pending team agreement
+- **Owner:** Ali (coupon/newsletter model, service and security tests)
+- **Consumers:** Askar (checkout, order confirmation/history, admin coupon management)
+- **Status:** **Final**, matches the frozen Red Team target `0a3a28a`
+- **Last updated:** 21 Dec 2026 (first draft 18 Nov 2026)
 
-## 1. Purpose
+This is the agreed interface between the Promotions module and the rest of
+SecureShop. Checkout and admin code must use these functions and must never
+duplicate discount or eligibility logic.
 
-This document defines the proposed interface for SecureShop's newsletter and coupon functionality.
+## 1. Ownership
 
-The Promotions module will handle newsletter registration, coupon issuance, coupon validation, and the rules for successful redemption.
+| Area | Owner | Files |
+|---|---|---|
+| Coupon, NewsletterSubscriber, CouponRedemption models and migrations | Ali | `app/models/promotion.py`, `migrations/versions/92ecec16cbbf_*`, `c91095437c53_*` |
+| Validation and redemption service | Ali | `app/promotions/service.py` |
+| Newsletter signup and confirmation | Ali | `app/promotions/routes.py`, `forms.py`, `tokens.py`, templates |
+| Demo coupon seed (`WELCOME10`) | Ali | `app/promotions/seed.py` (called by `flask seed-dev`) |
+| Checkout gateway, apply-coupon route, payment transaction | Askar | `app/services/coupon_gateway.py`, `app/services/checkout_service.py`, `app/checkout/routes.py` |
+| Admin coupon management screens/routes | Askar | not implemented on `0a3a28a` (finding PR-09) |
+| Migration order, schema review | Youssef | |
+| Coverage matrix and reports | Sandy (matrix), Saif (Red Team report) | |
 
-The implementation must reuse the team's existing Flask application factory, SQLAlchemy database, CSRF protection, and rate limiter.
+## 2. Data model
 
-## 2. Database Models
+### `coupons`
 
-### Coupon
+| Field | Type | Rule |
+|---|---|---|
+| `id` | int PK | |
+| `code` | str(64), unique | Stored trimmed and **uppercase** (`@validates` + CHECK `ck_coupons_code_normalized`), not blank |
+| `assigned_email` | str(255), nullable | `NULL` = public coupon. Otherwise the only recipient; stored trimmed and **lowercase** (CHECK `ck_coupons_assigned_email_normalized`) |
+| `kind` | `'percent'` or `'fixed'` | CHECK `ck_coupons_kind` |
+| `amount` | Numeric(10,2) | percent: > 0 and ≤ 100; fixed: **> 0** (CHECK `ck_coupons_amount`) |
+| `expires_at` | DateTime (tz) | Always stored as **UTC**: aware values converted, naive values treated as UTC (`@validates`) |
+| `active` | bool | Inactive coupons are never accepted |
+| `max_uses` | int, nullable | `NULL` = unlimited; otherwise > 0 |
+| `per_user_limit` | int, nullable | `NULL` = unlimited; otherwise > 0 |
+| `used_count` | int | ≥ 0 and ≤ `max_uses` (CHECK `ck_coupons_usage_cap`). Changed **only** by `redeem_coupon()` |
 
-Proposed fields:
+### `newsletter_subscribers`
 
-| Field | Purpose |
+One row per normalized email (unique). Linked to exactly one welcome coupon
+(`coupon_id` unique). Tracks `coupon_email_status`
+(`pending`/`smtp_accepted`/`dev_saved`/`failed`) and `coupon_email_attempts`.
+
+### `coupon_redemptions`
+
+`coupon_id` → `coupons.id`, `user_id` → `users.id`, `order_id` → `orders.id`.
+`order_id` is **unique**: one coupon per order. Rows are written only by
+`redeem_coupon()` inside the checkout transaction.
+
+### Conventions
+
+- Money: `Decimal`, two places, `ROUND_HALF_UP`.
+- Time: UTC everywhere in promotions. Callers pass a timezone-aware UTC `now`.
+- No minimum/maximum order amount rules are defined for coupons in this project.
+
+## 3. Service interface (`app/promotions/service.py`)
+
+### `validate_coupon(user_id, code, subtotal, now) -> CouponResult`
+
+Read-only: never writes or commits.
+
+| Argument | Source | Notes |
+|---|---|---|
+| `user_id` | authenticated `current_user.id` | Never from the request |
+| `code` | customer input | Trimmed, uppercased; > 64 characters or non-string is rejected |
+| `subtotal` | server cart calculation | Must be a finite, non-negative `Decimal` |
+| `now` | server clock | Must be timezone-aware |
+
+Returns a frozen dataclass:
+
+```python
+CouponResult(valid: bool, discount: Decimal, reason: str, coupon_id: int | None)
+```
+
+Checks, in order: format → exists → active → expiry (`now < expires_at`) →
+recipient (confirmed account whose email equals `assigned_email`) → global
+`max_uses` → per-user limit (existing redemptions) → discount calculation
+(capped at the subtotal, rounded to 0.01).
+
+**Every failure returns the same result**: `valid=False`, `discount=0.00`,
+`coupon_id=None`, `reason="This coupon cannot be applied."`. This is
+deliberate: different messages would let an attacker find out which codes
+exist, are expired, or belong to someone (enumeration). Success returns
+`reason="Coupon applied."`.
+
+### `redeem_coupon(coupon_id, user_id, order_id) -> None`
+
+Called **inside** the checkout transaction, after the order has been flushed.
+Never commits or rolls back; the caller owns the transaction.
+
+1. Coupon and order exist; the order belongs to `user_id`; recipient check passes;
+   not expired; no redemption already recorded for this order.
+2. **Conditional UPDATE**:
+   `UPDATE coupons SET used_count = used_count + 1 WHERE id = ? AND active AND expires_at > now AND (max_uses IS NULL OR used_count < max_uses)`.
+   Exactly one row must change. Two checkouts racing for the last use cannot both succeed.
+3. Per-user limit checked again after that write lock.
+4. One `CouponRedemption` row inserted and flushed.
+
+Any failure raises `CouponUnavailable("This coupon cannot be redeemed.")`.
+
+### Gateway used by checkout (`app/services/coupon_gateway.py`)
+
+`validate_coupon(user_id, code, subtotal, now=None)`: thin wrapper over the
+service. It defaults `now` to the current UTC time and returns the same four
+fields. Checkout imports only this gateway and `redeem_coupon`.
+
+## 4. Checkout integration (as implemented by Askar)
+
+**Preview / apply coupon:** `POST /checkout/apply-coupon`. Login and CSRF
+required, rate limited to **10 per minute per user**. A rejected code is never
+echoed or logged; only a valid code is kept in the session.
+
+**Payment:** `POST /checkout` carries a signed quote (user, cart, coupon code,
+idempotency key, total; valid for 10 minutes). The server rejects any mismatch,
+then in **one transaction** (`pay_for_cart`):
+
+1. Rebuild the preview from the database and revalidate the coupon.
+2. Debit store credit with a conditional UPDATE (`credit_balance >= total`).
+3. Insert the order (unique `idempotency_key`) and its items; flush.
+4. `redeem_coupon(preview.coupon_id, user.id, order.id)`.
+5. Decrement stock with a conditional UPDATE per line.
+6. Write the credit ledger row.
+7. Commit once.
+
+Any exception rolls back everything, so a failed payment never uses up a coupon.
+`Order.discount` is always the server value from step 1; form fields such as
+`discount`, `total` or `price` are ignored.
+
+## 5. Newsletter interface
+
+| Route | Behaviour |
 |---|---|
-| `id` | Integer primary key |
-| `code` | Unique, normalized coupon code |
-| `kind` | `percent` or `fixed` |
-| `amount` | Decimal discount value, stored with SQLAlchemy Numeric |
-| `expires_at` | Expiration timestamp in UTC |
-| `active` | Whether the coupon is enabled |
-| `max_uses` | Maximum total successful redemptions |
-| `per_user_limit` | Maximum successful redemptions per user |
-| `used_count` | Number of successful redemptions |
-
-Validation rules:
-
-- Percentage discounts must be greater than 0 and at most 100.
-- Fixed discounts must be nonnegative.
-- Coupon codes must be unique and normalized consistently.
-- Usage counters cannot be negative.
-- Expired or inactive coupons must not be accepted.
-
-### NewsletterSubscriber
-
-Proposed fields:
-
-| Field | Purpose |
-|---|---|
-| `id` | Integer primary key |
-| `email` | Unique normalized email address |
-| `subscribed_at` | Subscription timestamp in UTC |
-| `coupon_id` | Foreign key to the issued coupon |
-
-Repeated submissions must not produce unlimited new coupons.
-
-### CouponRedemption
-
-Proposed fields:
-
-| Field | Purpose |
-|---|---|
-| `id` | Integer primary key |
-| `coupon_id` | Foreign key to Coupon |
-| `user_id` | Foreign key to `users.id` |
-| `order_id` | Foreign key to the completed order |
-
-The existing User model has an integer primary key and uses the table name `users`.
-
-The Order model and its table name have not yet been verified. Its foreign key must be finalized with Youssef.
-
-Redemption uniqueness constraints must be agreed upon before implementing checkout.
-
-## 3. Coupon Validation Service
-
-Proposed function:
-
-`validate_coupon(user_id, code, subtotal, now)`
-
-Inputs:
-
-- `user_id`: authenticated user ID supplied by the server
-- `code`: submitted coupon code
-- `subtotal`: Decimal subtotal calculated on the server
-- `now`: current UTC timestamp supplied by the server or trusted caller
-
-Proposed structured result:
-
-- `valid`: Boolean
-- `discount`: Decimal
-- `reason`: safe validation message
-- `coupon_id`: validated coupon ID or None
-
-The exact Python return type must be agreed with Youssef before implementation.
-
-The service must validate coupon existence, activity, expiration, global and per-user usage limits, and applicable eligibility rules.
-
-It must calculate the discount using Decimal arithmetic, round monetary amounts to two decimal places, and ensure the payable amount cannot become negative.
-
-The service must never trust browser-submitted discount amounts, user identifiers, or subtotals.
-
-**Example test data:** `WELCOME10` gives a 10% discount with a maximum of 10 uses. This is test data, not a hardcoded production rule.
-
-With a trusted subtotal of 200.00, the expected discount is 20.00 and the payable total is 180.00.
-
-## 4. Newsletter Interface
-
-Planned routes:
-
-- `GET /newsletter/subscribe` — display subscription form
-- `POST /newsletter/subscribe` — process subscription
-
-The implementation will validate email input, normalize addresses, prevent duplicate issuance, generate unpredictable codes using Python's `secrets` module, and create subscriber/coupon records atomically.
-
-The form must use CSRF protection, safe template rendering, and abuse controls.
-
-Repeated signup responses must not reveal private account information.
-
-The method for securely delivering coupons and the confirmation-page behavior must be agreed before implementation.
-
-## 5. Checkout Integration
-
-Youssef's checkout will:
-
-1. Retrieve the authenticated user from the server session.
-2. Calculate the cart subtotal from trusted product records.
-3. Call the agreed coupon validation service.
-4. Show a preview of the discount without redeeming the coupon.
-5. Revalidate the coupon at final checkout.
-6. Record the successful redemption within the checkout transaction.
-7. Enforce coupon usage limits safely against concurrent requests.
-8. Show the final discount on the order receipt.
-
-Failed or rolled-back checkout operations must not consume coupons.
-
-## 6. Team Dependencies
-
-**Youssef — Authentication and Checkout**
-
-Confirm the Order model, user authentication interface, subtotal calculation, transaction boundaries, and coupon-validation return type.
-
-**Sandy — Admin and Security Reports**
-
-Confirm editable coupon fields, admin authorization rules, and how Promotion security evidence will be included in shared reports.
-
-**Mark — Cart, Catalogue, and Navigation**
-
-Confirm how trusted product prices and cart subtotals are exposed, and where the newsletter link and coupon messages will appear.
-
-## 7. Confirmed Team Integration Decisions
-
-**Agreement date:** November 18, 2026
-
-### 7.1 Checkout — Youssef
-
-The Order model will be implemented in `app/models/order.py`.
-
-Confirmed database structure:
-
-- Table: `orders`
-- Primary key: `id` (integer)
-- `user_id`: foreign key to `users.id`
-- `status`
-- `subtotal`: Numeric(10,2)
-- `discount`: Numeric(10,2)
-- `total`: Numeric(10,2)
-- `created_at`: UTC timestamp
-- `idempotency_key`: unique
-
-Youssef also owns the OrderItem and CreditLedger models.
-
-`CouponRedemption.order_id` will reference `orders.id`, will not be nullable, and will be unique so that an order cannot contain multiple coupon redemptions.
-
-Only authenticated users with confirmed accounts may redeem coupons. SecureShop permits one coupon per order.
-
-### 7.2 Coupon Validation Interface
-
-The agreed function signature is:
-
-`validate_coupon(user_id, code, subtotal, now) -> CouponResult`
-
-`CouponResult` will be an immutable (frozen) dataclass containing:
-
-- `valid: bool`
-- `discount: Decimal`
-- `reason: str`
-- `coupon_id: int | None`
-
-The validation service will not write to the database or commit transactions.
-
-Unknown, inactive, expired, and exhausted coupons return a result with `valid=False` and an appropriate safe reason instead of raising ordinary validation exceptions.
-
-The service will never trust client-submitted discounts, subtotals, or user IDs.
-
-The checkout service supplies the authenticated user ID, trusted Decimal subtotal, and current UTC time.
-
-### 7.3 Coupon Redemption Interface
-
-The agreed function signature is:
-
-`redeem_coupon(coupon_id, user_id, order_id) -> None`
-
-The Promotions module will also define a `CouponUnavailable` exception.
-
-Redemption must:
-
-- Enforce applicable coupon usage restrictions.
-- Perform a conditional database UPDATE to increment `used_count`.
-- Check that exactly one row was updated.
-- Enforce the per-user redemption limit within the same transaction.
-- Insert one CouponRedemption record.
-- Never commit the transaction.
-
-Youssef owns the enclosing checkout transaction.
-
-The checkout sequence is:
-
-1. Revalidate the coupon.
-2. Debit store credit.
-3. Create the order and order items.
-4. Flush to obtain the order ID.
-5. Redeem the coupon.
-6. Commit the complete transaction once.
-
-If any operation fails, the entire transaction must roll back.
-
-The planned implementation must be tested against concurrent redemption attempts. In particular, the per-user limit must not rely on an unsafe read-before-write check.
-
-### 7.4 Usage and Time Conventions
-
-- `max_uses = NULL` means unlimited global usage.
-- `per_user_limit = NULL` means unlimited per-user usage.
-- `used_count` tracks successful redemptions, not previews.
-- All expiration and transaction times use UTC.
-- Coupon codes must not be modified after successful redemption.
-- Percentage coupon kind is represented as `percent`; fixed-value kind as `fixed`.
-
-### 7.5 Admin — Sandy
-
-Sandy will implement authorized coupon creation, listing, editing, activation, and deactivation.
-
-Admins may edit discount kind, amount, expiry, and usage limits subject to server-side validation.
-
-Admins must not directly manipulate redemption records or usage counters.
-
-Admin access requires authentication and authorization. Modifications require CSRF protection, and important admin actions will be recorded in an audit log.
-
-Ali will provide the Coupon model and test evidence. Sandy will coordinate the shared Security Coverage Matrix and Security Design Report.
-
-### 7.6 Cart, Catalogue, and Navigation — Mark
-
-Mark will implement `app/models/product.py` with database-backed Numeric(10,2) product prices.
-
-The cart session will contain product IDs and quantities only, in the format:
-
-`{"1": 2, "3": 1}`
-
-Youssef's checkout will calculate the trusted subtotal using these Product records.
-
-Mark will add the Newsletter navigation link to the shared `base.html` layout.
-
-Newsletter route:
-
-- `GET /newsletter/subscribe`
-- `POST /newsletter/subscribe`
-
-Shared Flask flash messages will display general success and error messages.
-
-Checkout-specific coupon results will be displayed by Youssef using Ali's validation result.
-
-## 8. Remaining Integration Questions
-
-The following details remain subject to implementation review:
-
-1. The exact UTC timestamp storage and retrieval convention for SQLite.
-2. The final migration sequence, because the Order model is planned for November 22.
-3. How newsletter coupon delivery will confirm email ownership without exposing coupons to unauthorized people.
-4. The monetary rounding convention used consistently across Promotions and Checkout.
-5. How the conditional redemption update and per-user limit checks will behave under concurrency on the selected database engine.
-6. Whether editing a coupon's limits after redemptions requires additional restrictions.
-7. The final application behavior for checkout retries, payment failures, and idempotency.
-
-These are implementation questions, not additional confirmed course requirements.
-
-## 9. Progress and Verification
-
-| Item | Status |
-|---|---|
-| Local repository cloned | Verified |
-| Personal feature branch created | Verified |
-| Flask architecture inspected | Verified |
-| Team interfaces agreed | Confirmed through teammate responses |
-| Contract updated with team decisions | Pending local verification |
-| Coupon models and migration | Not implemented/verified |
-| Newsletter and validation services | Not implemented/verified |
-| Checkout integration | Pending |
-| Automated tests | Not run |
-| Git commit and push | Not done |
+| `GET/POST /newsletter/subscribe` | CSRF; email validated and normalized. **Rate limits:** 3 POSTs per minute per IP, and at most **1 confirmation email per address every 10 minutes** (address hashed before reaching limiter storage). Nothing is created yet. The same reply is given whether or not the address is subscribed. |
+| `GET /newsletter/confirm/<token>` | Signed token (separate salt), valid **24 hours**. Shows a confirm button; `no-store`, `no-referrer`. |
+| `POST /newsletter/confirm/<token>` | CSRF. Creates the subscriber and a personal welcome coupon atomically: `NL-` + 32 random hex characters (`secrets`), 10%, single use, 7 days, `assigned_email` set. Emails the code (retried up to 3 times if delivery failed). Reusing the link never creates a second coupon. |
+
+## 6. Admin coupon management: specification for Askar
+
+Not implemented on `0a3a28a` (finding PR-09). When built, it must:
+
+- Require an authenticated **admin** (existing admin decorator) and CSRF on every
+  change; record create/edit/activate/deactivate in the audit log.
+- Let admins set: `code` (only while `used_count == 0`), `kind`, `amount`,
+  `expires_at`, `active`, `max_uses`, `per_user_limit`, `assigned_email`.
+- **Never** edit `used_count` or `coupon_redemptions` (only `redeem_coupon()` changes them).
+- Validate before saving, with a form error instead of a 500:
+  percent 0 < amount ≤ 100; fixed amount > 0; code unique (case-insensitive) and
+  ≤ 64 characters; `max_uses` ≥ current `used_count`; limits > 0 or empty.
+- Pass any expiry; the model stores it as UTC. Show it back in a stated zone.
+- Rely on the model for normalization (`code` uppercase, `assigned_email` lowercase).
+
+## 7. Status
+
+| Item | Status | Evidence |
+|---|---|---|
+| Models, constraints, migrations (`92ecec16cbbf`, `c91095437c53`) | Done | #13, #19 |
+| `validate_coupon` / `redeem_coupon` / `CouponUnavailable` | Done | #13, #19 |
+| Newsletter double opt-in, per-address email limit | Done | #13, #24 |
+| Checkout integration through the gateway | Done (Askar) | checkout on main |
+| Demo coupon `WELCOME10` in `seed-dev` | Done | #19 |
+| Admin coupon management | **Not implemented** (Askar) | PR-09 |
+| Automated tests | Done | `tests/test_promotions.py`, `test_security_promotions.py` (69), `test_naive_promotions_demo.py` (5), `test_newsletter_email_throttle.py` (6) |
+| Browser/Burp self-test and frozen-target retest | Done: 15/15 and 10/10 | `docs/self_test_ali.md` |
+| Findings | PR-01 to PR-08 fixed; PR-09 open | `docs/findings/promotions_red_team_findings.md` |
