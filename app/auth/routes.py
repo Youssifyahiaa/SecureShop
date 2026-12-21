@@ -199,6 +199,7 @@ def reset_password(token):
             user.session_version += 1
             db.session.commit()
             clear_request_counter()
+            session.pop("admin_request_timestamps", None)
             flash(_RESET_DONE)
             # Never logged in automatically after a reset.
             return redirect(url_for("auth.login"))
