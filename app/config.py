@@ -37,10 +37,18 @@ class Config:
     SESSION_COOKIE_HTTPONLY = True
     SESSION_COOKIE_SAMESITE = "Lax"
     SESSION_COOKIE_SECURE = _bool("SESSION_COOKIE_SECURE", False)  # set True when served over HTTPS
+    # Idle timeout (RT-S12): login sets session.permanent = True, so the cookie expires
+    # SESSION_MINUTES after the LAST request. Every request re-signs the cookie, and Flask
+    # rejects a cookie whose signature is older than the lifetime (server-side check, so
+    # replaying an old cookie also fails).
+    PERMANENT_SESSION_LIFETIME = timedelta(minutes=max(1, int(os.environ.get("SESSION_MINUTES", "30"))))
+    SESSION_REFRESH_EACH_REQUEST = True
+    # Remember-me is not offered (login_user is called without remember=True). If it is ever
+    # enabled, the cookie is bound to the same lifetime and flags as the session cookie.
+    REMEMBER_COOKIE_DURATION = PERMANENT_SESSION_LIFETIME
     REMEMBER_COOKIE_HTTPONLY = True
     REMEMBER_COOKIE_SAMESITE = "Lax"
     REMEMBER_COOKIE_SECURE = SESSION_COOKIE_SECURE
-    PERMANENT_SESSION_LIFETIME = timedelta(minutes=int(os.environ.get("SESSION_MINUTES", "30")))
 
     # --- CSRF --------------------------------------------------------------
     WTF_CSRF_ENABLED = True

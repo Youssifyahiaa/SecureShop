@@ -4,6 +4,11 @@ Without MAIL_SERVER, messages go to a private development outbox instead of SMTP
 an in-memory list (app.extensions["dev_outbox"]) under TESTING, otherwise one .txt
 file per message in instance/dev_mail/. The log only says that a message was saved,
 never its body, link or code.
+
+The outbox is only used when TESTING is on or SECURESHOP_ENV is development/test.
+In any other environment without MAIL_SERVER the message is dropped and an error with
+the masked recipient is logged (RT-S20). instance/dev_mail/ is gitignored, demo-only
+and can be deleted at any time.
 """
 import os
 import secrets
@@ -13,6 +18,8 @@ from email.message import EmailMessage
 
 from flask import current_app
 
+# SECURESHOP_ENV values in which the file outbox (instance/dev_mail/) may be used.
+DEV_OUTBOX_ENVS = frozenset({"development", "test"})
 
 def _mask_email(address):
     """'jane@example.com' -> 'j***@example.com' (safe to put in a log line)."""
@@ -37,10 +44,24 @@ def _save_dev_mail(to, subject, body):
         fh.write(f"To: {to}\nSubject: {subject}\n\n{body}\n")
 
 
+def dev_outbox_allowed(app):
+    """The dev outbox may only be used in tests or an explicit development/test environment (RT-S20)."""
+    return bool(app.config.get("TESTING")) or app.config.get("SECURESHOP_ENV") in DEV_OUTBOX_ENVS
+
+
 def send_email(to, subject, body):
     """Return True only if a message was really handed to an SMTP server."""
     cfg = current_app.config
     if cfg.get("MAIL_DEV_LOG_ONLY") or not cfg.get("MAIL_SERVER"):
+        if not dev_outbox_allowed(current_app):
+            # Any other environment without SMTP settings: never write the message
+            # (it contains confirmation/reset links) to disk. Callers already show the
+            # same generic message whether or not mail went out, so nothing leaks.
+            current_app.logger.error(
+                "[MAIL] not sent to %s: no mail server configured outside development/test",
+                _mask_email(to),
+            )
+            return False
         _save_dev_mail(to, subject, body)
         current_app.logger.info("[DEV MAIL] saved for %s", _mask_email(to))
         return False

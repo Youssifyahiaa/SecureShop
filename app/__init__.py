@@ -58,7 +58,12 @@ def create_app(test_config=None):
 
     register_error_handlers(app)
 
-    # 5) Developer CLI commands (flask --app app seed-dev).
+    # 5) Security headers and no-store caching on every response (RT-S02, RT-S03).
+    from .security_headers import register_security_headers
+
+    register_security_headers(app)
+
+    # 6) Developer CLI commands (flask --app app seed-dev).
     from .cli import register_cli
 
     register_cli(app)
