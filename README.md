@@ -8,9 +8,9 @@ limits, server-side prices and an append-only store-credit ledger. See
 | Member | Owns |
 |---|---|
 | Youssef | Backend foundation (app factory, config, extensions, CLI), auth, database/schema, README |
-| Mark | Catalog and cart (`app/catalog`, `app/cart`, `app/models/product.py`) |
+| Mark | Catalog and cart (`app/catalog`, `app/cart`, `app/models/product.py`), admin product management (`app/admin/product_routes.py`) |
 | Ali | Promotions: coupons and newsletter (`app/promotions`, `app/models/promotion.py`) |
-| Sandy | Account and admin (`app/account`, `app/admin`) |
+| Sandy | Account and admin (`app/account`, `app/admin`, except admin product management) |
 | Askar | Checkout (`app/checkout`) |
 
 This README was tested from a fresh clone on Windows 11 with **Python 3.14.0** and **Git 2.56**.
@@ -208,6 +208,10 @@ After `flask --app app seed-dev`:
 Both accounts are already confirmed, so you can log in at http://127.0.0.1:5000/login straight
 away. The six team accounts are listed in section 8.
 
+As the admin, products are managed at http://127.0.0.1:5000/admin/products: create, edit, and
+activate or deactivate. There is no menu link to it yet, so open the URL directly. A deactivated
+product returns 404 in the catalog and cannot be added to a cart. Customers get 403.
+
 > **Warning:** these are demo-only accounts and their passwords are public in this file. Never
 > reuse these passwords anywhere, and never run `seed-dev` against a production database.
 
@@ -236,8 +240,9 @@ any time (the app recreates it when needed). Do not share its files: they contai
 | `app/services/` | Shared cart and checkout-preview logic, coupon gateway | Youssef |
 | `app/catalog/`, `app/cart/`, `app/models/product.py` | Product list and detail, session cart, demo products | Mark |
 | `app/promotions/`, `app/models/promotion.py` | Coupons, newsletter double opt-in | Ali |
-| `app/account/`, `app/admin/` | Account and admin pages (in progress) | Sandy |
-| `app/checkout/` | Checkout and payment (in progress) | Askar |
+| `app/account/`, `app/admin/` (except product management) | Account pages; admin dashboard, users, roles, audit logs | Sandy |
+| `app/admin/product_routes.py`, `app/templates/admin/products.html`, `app/templates/admin/product_form.html` | Admin product management (`/admin/products`) | Mark |
+| `app/checkout/` | Checkout and payment with store credit | Askar |
 | `migrations/` | Alembic migrations (one file per schema change) | Whoever changes the schema |
 | `database/secureshop_shared.db` | Shared demo database (section 8); rebuilt only by the DB owner | Youssef |
 | `tests/` | pytest suite (`conftest.py` holds the shared fixtures) | Everyone |
@@ -357,4 +362,7 @@ If your local database still has the old accounts, either delete `instance/secur
 - [Security Evidence Directory](docs/evidence/)
 
 ### Blue Team Remediation
-- [Remediation log (Red Team findings → fix, PR, test, how to verify)](docs/remediation_log.md)
+- [Remediation log (Red Team findings → fix, PR, test, how to verify, independent verification)](docs/remediation_log.md)
+
+### Final Submission Run
+- [Final test run (fresh clone, test suite, smoke test, known limitations)](docs/final_test_run.md)
