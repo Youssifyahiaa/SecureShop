@@ -75,3 +75,26 @@ remediation decisions and independent verification.
 
 All shared evidence must exclude credentials, session cookies,
 recovery links, CSRF tokens and personal coupon codes.
+
+## Remediation closure update
+
+Retest target: bf756b439b9123f0d1c8e46b598e904ed43eee8c
+
+PR #38 remediation independently verified:
+- RT-S02: 8/8 passed.
+- RT-S03: 12/12 passed.
+- RT-S12: 5/5 passed.
+- RT-S20: 6/6 passed.
+
+PR #37 coupon regression:
+- RT-S11: 6/6 passed.
+
+RT-S06 and RT-S16 are linked to the corresponding verified controls.
+RT-S21 accepted by Blue Team.
+
+Total: 37 targeted regression tests passed.
+Full integrated suite: 546 passed.
+
+The above results supersede earlier open remediation statuses.
+Evidence: docs/evidence/sandy_remediation_verification.md
+Central findings register closure remains subject to Saif's review.
