@@ -20,7 +20,7 @@ duplicate discount or eligibility logic.
 | Checkout gateway, apply-coupon route, payment transaction | Askar | `app/services/coupon_gateway.py`, `app/services/checkout_service.py`, `app/checkout/routes.py` |
 | Admin coupon management screens/routes | Askar | not implemented on `0a3a28a` (finding PR-09) |
 | Migration order, schema review | Youssef | |
-| Coverage matrix and reports | Sandy (matrix), Saif (Red Team report) | |
+| Coverage matrix and reports | Sandy (matrix), Seif Ashraf (Red Team report) | |
 
 ## 2. Data model
 
