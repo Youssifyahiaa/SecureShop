@@ -33,6 +33,7 @@ flowchart LR
 | `checkout` | `/checkout` (GET, POST), `/checkout/apply-coupon` (POST) | Askar |
 | `account` | `/account/`, `/account/profile` (GET, POST) | Sandy |
 | `admin` | `/admin/`, `/admin/users`, `/admin/audit-logs`, `/admin/users/<id>/role` (POST) | Sandy |
+| `admin` (product management, `app/admin/product_routes.py`) | `/admin/products`, `/admin/products/new` (GET, POST), `/admin/products/<id>/edit` (GET, POST), `/admin/products/<id>/active` (POST) | Mark |
 
 Shared code: `app/extensions.py` (db, csrf, limiter, login_manager, migrate),
 `app/services/` (session-cart sanitiser, server-side cart totals, checkout payment, coupon
@@ -99,6 +100,22 @@ unchanged, and refuses to let an admin remove their own admin role. It commits t
 writes a `role_changed` audit event (old and new role, actor) through `log_event`. `log_event`
 uses its own transaction, redacts sensitive keys and caps `details` at 2048 bytes.
 `/admin/audit-logs` displays those events.
+
+### Admin product management (owner: Mark)
+
+`/admin/products` lists every product, active or not. `/admin/products/new` and
+`/admin/products/<id>/edit` create and edit a product, and `POST /admin/products/<id>/active`
+activates or deactivates it. Every route uses the same `@admin_required` decorator, and every form
+carries a CSRF token. The server validates each field against a whitelist: SKU (letters, digits,
+`._-`, 1 to 64 characters, unique), name (required, up to 200), description (up to 2000), price
+(0 to 99999999.99, at most 2 decimals), stock (whole number, 0 to 9999999) and `image_url`. Each
+create, edit and activate/deactivate writes an audit event through `log_event`. A deactivated
+product is hidden from `/products`, its detail page returns 404, and the cart refuses it. There is no navigation link to these pages yet; they are reached by URL.
+
+Known limitation: `image_url` validation is loose (it accepts `https://` and unnormalized
+`/static/` paths). The field is admin-only and is not rendered as an image in any template, and
+the CSP `img-src 'self' data:` would block an external image. A strict `/static/` pattern and
+tests are planned (Mark).
 
 ## Trust boundaries and controls
 

@@ -3,8 +3,8 @@
 Owner: Youssef (Blue Team, configuration).
 Red Team target: frozen commit `0a3a28a` (findings in `docs/evidence/sandy_formal_assessment.md`).
 Remediation PR: [#38](https://github.com/Youssifyahiaa/SecureShop/pull/38), branch `fix/rt-security-hardening`.
-Code commit on the branch: `4a5d9d3`. PR #38 is squash-merged into `main`, and that merge
-commit is the **remediation target** the Red Team retests.
+Code commit on the branch: `4a5d9d3`. PR #38 is squash-merged into `main` as `bf756b4`, the
+**remediation verification target**. Sandy verified it independently (see "Independent verification" below).
 
 All tests are in `tests/test_rt_hardening.py` (31 tests). Each one fails when its control is removed;
 see "Proof that the tests guard the controls" below.
@@ -13,10 +13,11 @@ see "Proof that the tests guard the controls" below.
 
 | Finding | Decision | PR | Commit | Test(s) | How the Red Team can verify |
 |---|---|---|---|---|---|
-| RT-S03 Browser security headers / framing | **Fixed** | #38 | `4a5d9d3` | `test_rt_s03_security_headers_on_public_pages_and_static`, `test_rt_s03_security_headers_on_logged_in_and_admin_pages`, `test_rt_s03_csp_never_allows_inline_or_remote_script`, `test_rt_s03_stricter_route_referrer_policy_is_kept` | `curl -I http://127.0.0.1:5000/login` and `curl -I http://127.0.0.1:5000/static/css/style.css` show `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: strict-origin-when-cross-origin` and the CSP below. Put the page in an `<iframe>` on another origin: the browser refuses to frame it. |
-| RT-S02 Sensitive response caching | **Fixed** | #38 | `4a5d9d3` | `test_rt_s02_no_store_on_account_pages_when_logged_in`, `test_rt_s02_no_store_on_auth_pages_for_anonymous_visitors`, `test_rt_s02_no_store_on_reset_and_confirm_link_pages`, `test_rt_s02_login_redirect_itself_is_no_store`, `test_rt_s02_static_files_keep_normal_caching`, `test_rt_s02_public_pages_cacheable_for_anonymous_visitors` | `curl -I http://127.0.0.1:5000/login` and `curl -I http://127.0.0.1:5000/reset-password` show `Cache-Control: no-store` and `Pragma: no-cache`. In Burp, any response to a logged-in session (e.g. `GET /account/`) has the same headers. `curl -I http://127.0.0.1:5000/static/css/style.css` keeps Flask's normal `Cache-Control: no-cache` (ETag revalidation), with no `no-store`. Log out and press Back: the account page is re-requested, not shown from cache. |
-| RT-S12 / RT-S16 Session timeout policy | **Fixed** (policy: 30-minute idle timeout) | #38 | `4a5d9d3` | `test_rt_s12_default_idle_timeout_is_30_minutes`, `test_rt_s12_login_cookie_is_permanent_with_session_lifetime`, `test_rt_s12_expired_session_redirects_to_login`, `test_rt_s12_activity_refreshes_the_idle_timer`, `test_rt_s12_session_minutes_env_controls_lifetime` | Log in. The `Set-Cookie: session=...` on the login response has `Expires` 30 minutes ahead, plus `HttpOnly` and `SameSite=Lax`. Save that cookie, wait more than `SESSION_MINUTES` (set `SESSION_MINUTES=1` in `.env` for a quick check) and replay it in Burp Repeater on `GET /account/`: the response is `302` to `/login`. The server rejects it even if the browser would still send it. |
-| RT-S20 Development email outbox | **Fixed** | #38 | `4a5d9d3` | `test_rt_s20_dev_outbox_refused_outside_development_and_test` (empty / `production` / `staging`), `test_rt_s20_dev_outbox_still_works_in_development_and_test`, `test_rt_s20_reset_request_outside_dev_is_generic_and_writes_nothing` | Start the app with `SECURESHOP_ENV=production` and an empty `MAIL_SERVER`, then request a password reset for a known account. No new file appears in `instance/dev_mail/`. The log shows `[MAIL] not sent to c***@example.com: ...` (masked). The page shows the same generic message as for an unknown email. |
+| RT-S03 Browser security headers / framing | **Fixed + independently verified** | #38 | `4a5d9d3` | `test_rt_s03_security_headers_on_public_pages_and_static`, `test_rt_s03_security_headers_on_logged_in_and_admin_pages`, `test_rt_s03_csp_never_allows_inline_or_remote_script`, `test_rt_s03_stricter_route_referrer_policy_is_kept` | `curl -I http://127.0.0.1:5000/login` and `curl -I http://127.0.0.1:5000/static/css/style.css` show `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: strict-origin-when-cross-origin` and the CSP below. Put the page in an `<iframe>` on another origin: the browser refuses to frame it. |
+| RT-S02 Sensitive response caching | **Fixed + independently verified** | #38 | `4a5d9d3` | `test_rt_s02_no_store_on_account_pages_when_logged_in`, `test_rt_s02_no_store_on_auth_pages_for_anonymous_visitors`, `test_rt_s02_no_store_on_reset_and_confirm_link_pages`, `test_rt_s02_login_redirect_itself_is_no_store`, `test_rt_s02_static_files_keep_normal_caching`, `test_rt_s02_public_pages_cacheable_for_anonymous_visitors` | `curl -I http://127.0.0.1:5000/login` and `curl -I http://127.0.0.1:5000/reset-password` show `Cache-Control: no-store` and `Pragma: no-cache`. In Burp, any response to a logged-in session (e.g. `GET /account/`) has the same headers. `curl -I http://127.0.0.1:5000/static/css/style.css` keeps Flask's normal `Cache-Control: no-cache` (ETag revalidation), with no `no-store`. Log out and press Back: the account page is re-requested, not shown from cache. |
+| RT-S12 / RT-S16 Session timeout policy | **Fixed + independently verified** (policy: 30-minute idle timeout) | #38 | `4a5d9d3` | `test_rt_s12_default_idle_timeout_is_30_minutes`, `test_rt_s12_login_cookie_is_permanent_with_session_lifetime`, `test_rt_s12_expired_session_redirects_to_login`, `test_rt_s12_activity_refreshes_the_idle_timer`, `test_rt_s12_session_minutes_env_controls_lifetime` | Log in. The `Set-Cookie: session=...` on the login response has `Expires` 30 minutes ahead, plus `HttpOnly` and `SameSite=Lax`. Save that cookie, wait more than `SESSION_MINUTES` (set `SESSION_MINUTES=1` in `.env` for a quick check) and replay it in Burp Repeater on `GET /account/`: the response is `302` to `/login`. The server rejects it even if the browser would still send it. |
+| RT-S20 Development email outbox | **Fixed + independently verified** | #38 | `4a5d9d3` | `test_rt_s20_dev_outbox_refused_outside_development_and_test` (empty / `production` / `staging`), `test_rt_s20_dev_outbox_still_works_in_development_and_test`, `test_rt_s20_reset_request_outside_dev_is_generic_and_writes_nothing` | Start the app with `SECURESHOP_ENV=production` and an empty `MAIL_SERVER`, then request a password reset for a known account. No new file appears in `instance/dev_mail/`. The log shows `[MAIL] not sent to c***@example.com: ...` (masked). The page shows the same generic message as for an unknown email. |
+| RT-S11 Coupon replacement / stacking | **Fixed + independently verified** | #37 (Ali) | `1cec954` | `tests/test_coupon_stacking.py` | Apply one coupon, then another, on `/checkout`: the second replaces the first and only one discount is ever applied to the order. |
 | RT-S21 Dependency hashes | **Accepted risk** | #38 (docs) | n/a | n/a (`docs/evidence/sandy_dependency_audit.txt`: pip-audit, no known vulnerabilities) | `pip-audit -r requirements.txt` reports no known vulnerabilities. All 35 requirements are pinned with `==`. See the accepted-risk note below. |
 
 ## Control details
@@ -124,3 +125,23 @@ Each control was removed in turn, the matching tests were run, and the code was 
   placed and listed on `/account/`, profile, logout; admin dashboard, users and audit logs. Inline
   `style=` attributes and the admin `<style>` block still apply. An injected inline `<script>` is
   blocked by the CSP. No other CSP violation was reported on any page.
+
+## Independent verification (Sandy, on `bf756b4`)
+
+Sandy (assessor) re-ran the regression tests on the remediation target `bf756b4` on 21 December 2026.
+Full record: [docs/evidence/sandy_remediation_verification.md](evidence/sandy_remediation_verification.md).
+
+| Finding | Tests | Result | Status |
+|---|---|---|---|
+| RT-S02 Sensitive response caching | `tests/test_rt_hardening.py` | 8/8 passed | Fixed + independently verified |
+| RT-S03 Browser security headers | `tests/test_rt_hardening.py` | 12/12 passed | Fixed + independently verified |
+| RT-S12 Session timeout (covers RT-S16) | `tests/test_rt_hardening.py` | 5/5 passed | Fixed + independently verified |
+| RT-S20 Development email safeguards | `tests/test_rt_hardening.py` | 6/6 passed | Fixed + independently verified |
+| RT-S11 Coupon replacement regression | `tests/test_coupon_stacking.py` | 6/6 passed | Fixed + independently verified |
+
+- Targeted suite: **37 passed**. Full suite on `bf756b4`: **546 passed**.
+- RT-S21 stays an accepted risk (pinned versions, `pip-audit` clean); the assessor's record lists it
+  as "Blue Team accepted dependency audit and version pinning".
+- The verification is automated regression only; no separate manual browser retest is claimed by
+  the assessor. The final submission run (real browser, headers via `curl -I`) is in
+  [final_test_run.md](final_test_run.md).
