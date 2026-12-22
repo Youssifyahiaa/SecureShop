@@ -1,0 +1,54 @@
+{% extends "base.html" %}
+
+{% block title %}{{ "Edit product" if product else "New product" }} | SecureShop{% endblock %}
+
+{% block content %}
+<div class="page-container">
+    <div class="section-heading">
+        <h1>{{ "Edit product" if product else "New product" }}</h1>
+    </div>
+
+    <p><a href="{{ url_for('admin.products') }}">Back to products</a></p>
+
+    {% for error in errors %}
+        <p class="flash-message flash-message--error">{{ error }}</p>
+    {% endfor %}
+
+    <form method="POST" action="{{ url_for('admin.product_edit', product_id=product.id) if product else url_for('admin.product_new') }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+
+        <p>
+            <label for="sku">SKU</label>
+            <input class="form-control" type="text" id="sku" name="sku" value="{{ form.sku }}" maxlength="64" required>
+        </p>
+        <p>
+            <label for="name">Name</label>
+            <input class="form-control" type="text" id="name" name="name" value="{{ form.name }}" maxlength="200" required>
+        </p>
+        <p>
+            <label for="description">Description</label>
+            <textarea class="form-control" id="description" name="description" rows="4" maxlength="2000">{{ form.description }}</textarea>
+        </p>
+        <p>
+            <label for="price">Price (EGP)</label>
+            <input class="form-control" type="text" inputmode="decimal" id="price" name="price" value="{{ form.price }}" required>
+        </p>
+        <p>
+            <label for="stock">Stock</label>
+            <input class="form-control" type="text" inputmode="numeric" id="stock" name="stock" value="{{ form.stock }}" required>
+        </p>
+        <p>
+            <label for="image_url">Image URL (optional)</label>
+            <input class="form-control" type="text" id="image_url" name="image_url" value="{{ form.image_url }}" maxlength="500">
+        </p>
+        <p>
+            <label>
+                <input type="checkbox" name="active" value="1" {% if form.active %}checked{% endif %}>
+                Active (visible in the catalogue)
+            </label>
+        </p>
+
+        <button class="button" type="submit">Save product</button>
+    </form>
+</div>
+{% endblock %}
