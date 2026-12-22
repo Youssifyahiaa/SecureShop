@@ -12,7 +12,7 @@
 
     {% if result.lines %}
       <div class="account-table-wrap">
-        <table class="account-table">
+        <table class="account-table cart-table">
           <thead>
             <tr>
               <th>Product</th>
@@ -25,16 +25,16 @@
           <tbody>
             {% for line in result.lines %}
               <tr>
-                <td><a href="{{ url_for('catalog.detail', product_id=line.product_id) }}">{{ line.name }}</a></td>
-                <td>{{ line.unit_price|money }} EGP</td>
-                <td>
+                <td data-label="Product"><a href="{{ url_for('catalog.detail', product_id=line.product_id) }}">{{ line.name }}</a></td>
+                <td data-label="Unit price">{{ line.unit_price|money }} EGP</td>
+                <td data-label="Quantity">
                   <form method="post" action="{{ url_for('cart.update', product_id=line.product_id) }}">
                     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                     <input class="form-control" type="number" name="quantity" value="{{ line.quantity }}" min="1" max="99" required>
                     <button type="submit" class="button button-secondary">Update</button>
                   </form>
                 </td>
-                <td>{{ line.line_total|money }} EGP</td>
+                <td data-label="Line total">{{ line.line_total|money }} EGP</td>
                 <td>
                   <form method="post" action="{{ url_for('cart.remove', product_id=line.product_id) }}">
                     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
